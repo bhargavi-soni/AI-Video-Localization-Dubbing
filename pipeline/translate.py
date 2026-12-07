@@ -1,7 +1,3 @@
-"""
-translate.py - Stage 3 of the DubFlow pipeline.
-Translates text segments using Groq LLaMA.
-"""
 
 import json
 import os
