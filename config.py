@@ -9,11 +9,17 @@ TRANSLATION_MODEL    = "llama-3.3-70b-versatile"
 TRANSLATION_FALLBACK = "llama-3.1-8b-instant"
 
 # ── Pipeline limits ────────────────────────────────────────
-MAX_VIDEO_MINUTES  = 10          # hard cap; configurable via .env
+MAX_VIDEO_MINUTES  = 120         # hard cap 2 hours (Pro tier)
 AUDIO_CHUNK_SEC    = 300         # 5 min chunks for Groq Whisper
 TRANSLATION_BATCH  = 10          # segments per LLM call
 MAX_ATEMPO         = 1.25        # max speed-up factor (sounds natural)
 AUDIO_SAMPLE_RATE  = 44100       # Hz for final dubbed track
+
+# ── Plan limits ────────────────────────────────────────────
+FREE_MAX_DURATION_SECONDS = 2700   # 45 minutes
+FREE_MAX_JOBS_PER_DAY     = 3
+PRO_MAX_DURATION_SECONDS  = 7200   # 2 hours
+PRO_PRICE_INR             = 299
 
 # ── Supported languages ────────────────────────────────────
 SUPPORTED_LANGUAGES = {
@@ -27,6 +33,16 @@ SUPPORTED_LANGUAGES = {
     "zh": "Chinese (Simplified)",
     "ar": "Arabic",
     "ko": "Korean",
+    "ta": "Tamil",
+    "te": "Telugu",
+    "bn": "Bengali",
+    "mr": "Marathi",
+    "ur": "Urdu",
+    "nl": "Dutch",
+    "sv": "Swedish",
+    "tr": "Turkish",
+    "vi": "Vietnamese",
+    "th": "Thai",
 }
 
 # ── TTS voices (edge-tts) ──────────────────────────────────
@@ -43,6 +59,16 @@ TTS_VOICES = {
     "ar": "ar-SA-HamedNeural",
     "ko": "ko-KR-InJoonNeural",
     "en": "en-US-ChristopherNeural",
+    "ta": "ta-IN-ValluvarNeural",
+    "te": "te-IN-MohanNeural",
+    "bn": "bn-IN-BashkarNeural",
+    "mr": "mr-IN-AarohiNeural",
+    "ur": "ur-PK-AsadNeural",
+    "nl": "nl-NL-ColetteNeural",
+    "sv": "sv-SE-SofieNeural",
+    "tr": "tr-TR-EmelNeural",
+    "vi": "vi-VN-HoaiMyNeural",
+    "th": "th-TH-PremwadeeNeural",
 }
 
 # ── Job status values ──────────────────────────────────────
@@ -56,4 +82,3 @@ class JobStatus:
     ASSEMBLING   = "assembling"
     DONE         = "done"
     FAILED       = "failed"
-    
