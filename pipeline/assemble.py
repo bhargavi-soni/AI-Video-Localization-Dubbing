@@ -37,7 +37,6 @@ def assemble_video(
             "-map", "[audio_out]",
             "-c:v", "copy",
             "-c:a", "aac",
-            "-shortest",
             output_path
         ]
     else:
@@ -50,7 +49,6 @@ def assemble_video(
             "-map", "1:a",
             "-c:v", "copy",
             "-c:a", "aac",
-            "-shortest",
             output_path
         ]
 

@@ -7,3 +7,5 @@ uploads/
 jobs/
 sample.mp4
 dubbed_track.wav
+# Local testing assets
+test_assets/

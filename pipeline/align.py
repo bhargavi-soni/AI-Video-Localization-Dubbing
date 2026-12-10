@@ -90,36 +90,65 @@ def _fit_to_slot(
     return output_path
 
 
+
 def _mix_to_timeline(
     fitted_files: list[dict],
     video_duration: float,
     output_path: str,
     sample_rate: int,
 ) -> str:
-    """Place each audio clip at its start time on a silent timeline."""
+    """Place audio clips on a full-length silent timeline."""
+
+    os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
+
+    # Create a full-length silent track if there are no speech clips.
     if not fitted_files:
-        subprocess.run([
+        cmd = [
             "ffmpeg", "-y",
             "-f", "lavfi",
-            "-i", f"anullsrc=r={sample_rate}:cl=stereo",
+            "-i", f"anullsrc=r={sample_rate}:cl=mono",
             "-t", str(video_duration),
-            output_path
-        ], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            "-c:a", "pcm_s16le",
+            output_path,
+        ]
+
+        result = subprocess.run(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+        )
+
+        if result.returncode != 0:
+            err = result.stderr.decode("utf-8", errors="ignore")
+            raise RuntimeError(f"Creating silent track failed: {err}")
+
         return output_path
 
-    inputs = []
-    filter_parts = []
-    mix_inputs = []
+    # Input 0 is a silent track lasting the entire video.
+    inputs = [
+        "-f", "lavfi",
+        "-i", f"anullsrc=r={sample_rate}:cl=mono",
+    ]
 
-    for i, item in enumerate(fitted_files):
+    filter_parts = []
+    mix_inputs = ["[0:a]"]
+
+    for i, item in enumerate(fitted_files, start=1):
         inputs.extend(["-i", item["path"]])
-        delay_ms = int(item["start"] * 1000)
-        filter_parts.append(f"[{i}]adelay={delay_ms}|{delay_ms}[d{i}]")
+
+        delay_ms = max(0, int(item["start"] * 1000))
+
+        filter_parts.append(
+            f"[{i}:a]adelay={delay_ms}|{delay_ms}[d{i}]"
+        )
         mix_inputs.append(f"[d{i}]")
 
-    n = len(fitted_files)
-    mix_filter = "".join(mix_inputs) + f"amix=inputs={n}:normalize=0[out]"
-    filter_complex = ";".join(filter_parts) + ";" + mix_filter
+    # The first input (silence) determines the full output duration.
+    mix_filter = (
+        "".join(mix_inputs)
+        + f"amix=inputs={len(mix_inputs)}:"
+          "duration=first:normalize=0[out]"
+    )
+
+    filter_complex = ";".join(filter_parts + [mix_filter])
 
     cmd = (
         ["ffmpeg", "-y"]
@@ -129,13 +158,17 @@ def _mix_to_timeline(
             "-map", "[out]",
             "-t", str(video_duration),
             "-ar", str(sample_rate),
+            "-c:a", "pcm_s16le",
             output_path,
         ]
     )
 
-    result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    result = subprocess.run(
+        cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    )
+
     if result.returncode != 0:
         err = result.stderr.decode("utf-8", errors="ignore")
-        raise RuntimeError(f"ffmpeg mixing failed: {err}")
+        raise RuntimeError(f"FFmpeg mixing failed: {err}")
 
     return output_path
