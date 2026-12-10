@@ -5,8 +5,8 @@ Every module imports constants from here. Never hardcode these elsewhere.
 
 # ── Groq models ────────────────────────────────────────────
 WHISPER_MODEL        = "whisper-large-v3-turbo"
-TRANSLATION_MODEL    = "llama-3.3-70b-versatile"
-TRANSLATION_FALLBACK = "llama-3.1-8b-instant"
+TRANSLATION_MODEL    = "openai/gpt-oss-120b"
+TRANSLATION_FALLBACK = "openai/gpt-oss-20b"
 
 # ── Pipeline limits ────────────────────────────────────────
 MAX_VIDEO_MINUTES  = 120         # hard cap 2 hours (Pro tier)
