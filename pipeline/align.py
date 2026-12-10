@@ -83,7 +83,10 @@ def _fit_to_slot(
             print(f"  Segment {seg_id}: TTS ({tts_duration:.1f}s) > slot ({slot_duration:.1f}s), capping at 1.25x")
         cmd = ["ffmpeg", "-y", "-i", audio_path, "-filter:a", f"atempo={atempo:.4f}", output_path]
 
-    subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if result.returncode != 0:
+        err = result.stderr.decode("utf-8", errors="ignore")
+        raise RuntimeError(f"ffmpeg could not fit segment {seg_id}: {err}")
     return output_path
 
 

@@ -3,5 +3,7 @@ venv/
 __pycache__/
 tts_segments/
 outputs/
+uploads/
+jobs/
 sample.mp4
 dubbed_track.wav

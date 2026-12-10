@@ -7,24 +7,18 @@ from copy import deepcopy
 from dotenv import load_dotenv
 from groq import Groq
 
+from config import (
+    SUPPORTED_LANGUAGES,
+    TRANSLATION_BATCH,
+    TRANSLATION_FALLBACK,
+    TRANSLATION_MODEL,
+)
+
 load_dotenv()
 
-LANGUAGE_NAMES = {
-    "es": "Spanish",
-    "hi": "Hindi",
-    "fr": "French",
-    "de": "German",
-    "pt": "Portuguese",
-    "it": "Italian",
-    "ja": "Japanese",
-    "zh": "Chinese (Simplified)",
-    "ar": "Arabic",
-    "ko": "Korean",
-}
+LANGUAGE_NAMES = SUPPORTED_LANGUAGES  # all 20 languages live in config.py
 
-MODELS = [
-    "openai/gpt-oss-120b",
-]
+MODELS = [TRANSLATION_MODEL, TRANSLATION_FALLBACK]
 
 
 def translate_segments(
@@ -46,7 +40,7 @@ def translate_segments(
     lang_name = LANGUAGE_NAMES[target_language]
     print(f"Translating {len(segments)} segments to {lang_name}...")
 
-    batch_size = 10
+    batch_size = TRANSLATION_BATCH
     result_segments = deepcopy(segments)
 
     for batch_start in range(0, len(segments), batch_size):

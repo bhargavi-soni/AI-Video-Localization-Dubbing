@@ -38,6 +38,7 @@ def test_build_srt_content():
     os.remove(path)
 
 
+@pytest.mark.live
 def test_translate_segments_live():
     """Live test — requires a real GROQ_API_KEY in .env"""
     from pipeline.translate import translate_segments

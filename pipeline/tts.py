@@ -9,20 +9,7 @@ import subprocess
 import edge_tts
 
 
-# Voice table: language code -> edge-tts voice name
-VOICES = {
-    "es": "es-ES-AlvaroNeural",
-    "hi": "hi-IN-MadhurNeural",
-    "fr": "fr-FR-HenriNeural",
-    "de": "de-DE-ConradNeural",
-    "pt": "pt-BR-AntonioNeural",
-    "it": "it-IT-DiegoNeural",
-    "ja": "ja-JP-KeitaNeural",
-    "zh": "zh-CN-YunxiNeural",
-    "ar": "ar-SA-HamedNeural",
-    "ko": "ko-KR-InJoonNeural",
-    "en": "en-US-ChristopherNeural",
-}
+from config import TTS_VOICES as VOICES  # language code -> edge-tts voice (all 20 languages)
 
 
 def synthesize_segment(segment: dict, language: str, output_dir: str = "tts_segments") -> dict:
@@ -33,7 +20,9 @@ def synthesize_segment(segment: dict, language: str, output_dir: str = "tts_segm
     seg_id = segment["id"]
     output_path = os.path.join(output_dir, f"seg_{seg_id}.mp3")
 
-    voice = VOICES.get(language, VOICES["en"])
+    if language not in VOICES:
+        raise ValueError(f"No TTS voice configured for language '{language}'")
+    voice = VOICES[language]
 
     asyncio.run(_synthesize(text, voice, output_path))
 
