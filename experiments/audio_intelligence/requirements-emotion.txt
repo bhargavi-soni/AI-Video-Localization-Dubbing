@@ -1,0 +1,5 @@
+# Optional emotion-classification dependencies.
+# Install a PyTorch build appropriate for your OS/CUDA setup separately.
+transformers>=4.40,<5
+soundfile>=0.12
+numpy>=1.26,<3
