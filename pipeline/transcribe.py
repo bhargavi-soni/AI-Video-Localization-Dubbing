@@ -82,7 +82,7 @@ def transcribe_audio(audio_path: str, language: str = None) -> list[dict]:
 
 def _normalize_text(value: str) -> str:
     """Normalize text conservatively for overlap duplicate comparison."""
-    return re.sub(r"[^\\w]+", " ", value.casefold()).strip()
+    return re.sub(r"[^\w]+", " ", value.casefold()).strip()
 
 
 def _deduplicate_segments(segments: list[dict]) -> list[dict]:
