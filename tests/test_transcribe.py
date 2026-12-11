@@ -87,7 +87,7 @@ class TestTranscription(unittest.TestCase):
             [0, 298, 596],
         )
         self.assertEqual(
-            [call.args[2] for call in mock_split.call_args_list],
+            [call.args[1] for call in mock_split.call_args_list],
             [0, 298, 596],
         )
         self.assertEqual(
@@ -145,8 +145,12 @@ class TestTranscription(unittest.TestCase):
                 transcriptions=SimpleNamespace(create=create)
             )
         )
-        with tempfile.NamedTemporaryFile(suffix=".wav") as audio:
-            _transcribe_chunk(fake_client, audio.name, 0, language="es")
+        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as audio:
+            audio_path = audio.name
+        try:
+            _transcribe_chunk(fake_client, audio_path, 0, language="es")
+        finally:
+            os.unlink(audio_path)
         self.assertEqual(captured["language"], "es")
 
 
