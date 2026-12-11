@@ -21,6 +21,10 @@ FREE_MAX_JOBS_PER_DAY     = 3
 PRO_MAX_DURATION_SECONDS  = 7200   # 2 hours
 PRO_PRICE_INR             = 299
 
+# No login yet, so everyone is on the free plan. Switch to PRO_MAX_DURATION_SECONDS
+# for Emperor users once Supabase login is added.
+ACTIVE_MAX_DURATION_SECONDS = FREE_MAX_DURATION_SECONDS
+
 # ── Supported languages ────────────────────────────────────
 SUPPORTED_LANGUAGES = {
     "es": "Spanish",

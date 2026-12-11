@@ -6,7 +6,8 @@ If any stage fails, it marks the job as failed and stops.
 
 import os
 import traceback
-from config import JobStatus, SUPPORTED_LANGUAGES
+from config import ACTIVE_MAX_DURATION_SECONDS, JobStatus, SUPPORTED_LANGUAGES
+from utils.limits import check_duration
 from services.db import update_job_status, save_segments, save_output
 from services.storage import upload_file, download_file, get_public_url
 
@@ -43,6 +44,7 @@ def run_pipeline(
         audio_path = os.path.join(job_work_dir, "audio.wav")
         ingest_result = extract_audio(video_path, audio_path)
         duration_sec = ingest_result["duration_sec"]
+        check_duration(duration_sec, ACTIVE_MAX_DURATION_SECONDS)
 
         # ── Stage 2: Transcribe ───────────────────────────────────
         _update(job_id, JobStatus.TRANSCRIBING, 20)
