@@ -142,6 +142,18 @@ header, footer { visibility: hidden; }
     color: #d4a853 !important;
 }
 
+
+/* Bordered containers act as the gold-topped cards */
+[data-testid="stVerticalBlockBorderWrapper"] {
+    background: linear-gradient(135deg, #110508, #0d0308);
+    border: 1px solid #3d1a00 !important;
+    border-top: 2px solid #d4a853 !important;
+    border-radius: 4px !important;
+    padding: 0.5rem 1rem 1rem;
+    max-width: 760px;
+    margin: 0 auto 1.5rem;
+}
+
 /* Steps row */
 .steps-row {
     display: flex;
@@ -193,27 +205,23 @@ except Exception:
     pass  # DB may not be set up yet during dev
 
 # ── Upload form ─────────────────────────────────────────────
-st.markdown('<div class="upload-card"><div class="card-label">📜 &nbsp; Your Video Scroll</div>', unsafe_allow_html=True)
+with st.container(border=True):
+    st.markdown('<div class="card-label">📜 &nbsp; Your Video Scroll</div>', unsafe_allow_html=True)
+    uploaded_file = st.file_uploader(
+        "Upload your video (MP4 · MOV · AVI · max 200 MB)",
+        type=["mp4", "mov", "avi"],
+        label_visibility="collapsed",
+    )
 
-uploaded_file = st.file_uploader(
-    "Upload your video (MP4 · MOV · AVI · max 200 MB)",
-    type=["mp4", "mov", "avi"],
-    label_visibility="collapsed",
-)
-
-st.markdown('</div>', unsafe_allow_html=True)
-
-st.markdown('<div class="upload-card"><div class="card-label">🌏 &nbsp; Target Kingdoms (Languages)</div>', unsafe_allow_html=True)
-
-target_languages = st.multiselect(
-    "Choose languages",
-    options=list(SUPPORTED_LANGUAGES.keys()),
-    format_func=lambda k: f"{SUPPORTED_LANGUAGES[k]}",
-    default=["es"],
-    label_visibility="collapsed",
-)
-
-st.markdown('</div>', unsafe_allow_html=True)
+with st.container(border=True):
+    st.markdown('<div class="card-label">🌏 &nbsp; Target Kingdoms (Languages)</div>', unsafe_allow_html=True)
+    target_languages = st.multiselect(
+        "Choose languages",
+        options=list(SUPPORTED_LANGUAGES.keys()),
+        format_func=lambda k: f"{SUPPORTED_LANGUAGES[k]}",
+        default=["es"],
+        label_visibility="collapsed",
+    )
 
 # ── Start button ────────────────────────────────────────────
 if uploaded_file and target_languages:
