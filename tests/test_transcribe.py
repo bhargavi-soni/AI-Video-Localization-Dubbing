@@ -91,7 +91,7 @@ class TestTranscription(unittest.TestCase):
             [0, 298, 596],
         )
         self.assertEqual(
-            [call.args[3] for call in mock_split.call_args_list],
+            [call.args[2] for call in mock_split.call_args_list],
             [300, 300, 24],
         )
 
