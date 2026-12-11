@@ -154,6 +154,21 @@ header, footer { visibility: hidden; }
     margin: 0 auto 1.5rem;
 }
 
+
+/* Page links (Scroll Archive / Review Chamber) */
+[data-testid="stPageLink"] a {
+    font-family: 'Cinzel', serif;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #d4a853 !important;
+    background: transparent;
+    border: 1px solid #d4a853;
+    border-radius: 2px;
+    justify-content: center;
+}
+[data-testid="stPageLink"] a:hover { background: rgba(212,168,83,0.12); }
+[data-testid="stPageLink"] a * { color: #d4a853 !important; }
+
 /* Steps row */
 .steps-row {
     display: flex;
@@ -246,7 +261,12 @@ if uploaded_file and target_languages:
 
         if result["success"]:
             st.balloons()
-            st.success("✦ Dubbing complete! Go to My Jobs to download your video.")
+            st.success("✦ Dubbing complete! Your scroll is waiting in the Scroll Archive.")
+            link_a, link_b = st.columns(2)
+            with link_a:
+                st.page_link("pages/2_Scroll_Archive.py", label="✦ Open the Scroll Archive ✦", use_container_width=True)
+            with link_b:
+                st.page_link("pages/3_Review_Chamber.py", label="✦ Compare in the Review Chamber ✦", use_container_width=True)
         else:
             st.error(f"Pipeline failed: {result.get('error')}")
 
