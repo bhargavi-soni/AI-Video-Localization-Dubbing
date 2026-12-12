@@ -1,14 +1,16 @@
 
 """
-DubFlow Stage 4: ElevenLabs TTS with character voice casting.
+DubFlow Stage 4: ElevenLabs TTS with automatic character voice casting.
 
 Priority:
 1. Explicit segment voice_id
 2. Character voice mapping
-3. Diarized speaker voice mapping
-4. Character age/gender profile
-5. Existing default voice fallback
+3. Configured diarized speaker voice mapping
+4. Automatic unique voice assignment for unmapped speakers
+5. Character age/gender profile
+6. Existing default voice fallback for segments without speaker identity
 
+TTS prefers naturally localized dialogue over literal translations.
 Keeps the original synthesize_all_segments interface.
 """
 
@@ -20,9 +22,17 @@ from pathlib import Path
 from typing import Any
 
 import requests
+from dotenv import load_dotenv
 
-from pipeline.voice_registry import select_character_voice
+from pipeline.voice_registry import (
+    select_character_voice,
+    assign_speaker_voices,
+)
 
+
+# Load project environment variables reliably.
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+load_dotenv(PROJECT_ROOT / ".env")
 
 API_URL = "https://api.elevenlabs.io/v1/text-to-speech/{voice_id}"
 
@@ -80,7 +90,10 @@ def _speaker_voice_map():
             "ELEVENLABS_SPEAKER_VOICES must map speaker IDs to voice IDs."
         )
 
-    return value
+    return {
+        key: value.strip()
+        for key, value in value.items()
+    }
 
 
 def _get_voice_id(segment, voice_map):
@@ -107,11 +120,17 @@ def _safe_segment_id(segment, index):
 
 
 def _text_for_segment(segment):
-    text = segment.get("translated_text")
+    """Prefer natural localized dialogue, with backward compatibility."""
+
+    text = segment.get("localized_text")
+
+    if text is None or not str(text).strip():
+        text = segment.get("translated_text")
 
     if text is None or not str(text).strip():
         raise ValueError(
-            f"Segment {segment.get('id', '?')} has no translated_text."
+            f"Segment {segment.get('id', '?')} has no usable "
+            "localized_text or translated_text."
         )
 
     return str(text).strip()
@@ -127,7 +146,6 @@ def _delivery_prefix(segment):
     if not isinstance(cue, str):
         return ""
 
-    # Avoid exaggerating low-confidence emotion predictions.
     if segment.get("emotion_source") == "iic/emotion2vec_plus_large":
         try:
             confidence = float(
@@ -154,7 +172,7 @@ def synthesize_segment(
     voice_map=None,
     index=0,
 ):
-    """Generate one translated segment."""
+    """Generate one naturally localized speech segment."""
 
     api_key = os.getenv("ELEVENLABS_API_KEY", "").strip()
 
@@ -285,12 +303,23 @@ def synthesize_all_segments(
     language,
     output_dir="tts_segments",
 ):
-    """Generate segments with consistent character and speaker casting."""
+    """Generate segments with stable automatic speaker voice casting."""
 
     if not segments:
         return []
 
-    voice_map = _speaker_voice_map()
+    configured_voice_map = _speaker_voice_map()
+
+    # Allocate voices once for the entire processing job.
+    voice_map = assign_speaker_voices(
+        segments,
+        configured_voice_map,
+    )
+
+    print("Speaker voice assignments:")
+
+    for speaker, voice_id in voice_map.items():
+        print(f"  {speaker} -> {voice_id}")
 
     results = []
 

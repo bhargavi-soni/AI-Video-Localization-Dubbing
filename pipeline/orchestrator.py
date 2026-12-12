@@ -1,7 +1,9 @@
+
 """The brain of DubFlow: runs all pipeline stages in order."""
 
 import os
 import traceback
+
 from config import ACTIVE_MAX_DURATION_SECONDS, JobStatus
 from utils.limits import check_duration
 from services.db import update_job_status, save_segments, save_output
@@ -23,62 +25,159 @@ def run_pipeline(
         # Stage 1: ingest and extract the source audio.
         _update(job_id, JobStatus.INGESTING, 5)
         print(f"[{job_id}] Stage 1: Ingest")
+
         from pipeline.ingest import extract_audio
+
         audio_path = os.path.join(job_work_dir, "audio.wav")
         ingest_result = extract_audio(video_path, audio_path)
         duration_sec = ingest_result["duration_sec"]
         check_duration(duration_sec, ACTIVE_MAX_DURATION_SECONDS)
 
-        # Stage 1b: split dialogue from the original music and sound effects.
+        # Stage 1b: separate dialogue from music and sound effects.
         _update(job_id, JobStatus.INGESTING, 12)
         print(f"[{job_id}] Stage 1b: Source separation")
+
         from pipeline.separate import separate_audio
+
         separation_dir = os.path.join(job_work_dir, "separated")
         separated = separate_audio(audio_path, separation_dir)
+
         dialogue_path = separated["dialogue"]
         music_path = separated.get("music")
         effects_path = separated.get("effects")
-        if not os.path.isfile(dialogue_path):
-            raise FileNotFoundError(f"Separated dialogue stem missing: {dialogue_path}")
 
-        # Stage 2: transcribe and analyze the ORIGINAL dialogue stem only.
+        if not os.path.isfile(dialogue_path):
+            raise FileNotFoundError(
+                f"Separated dialogue stem missing: {dialogue_path}"
+            )
+
+        # Stage 2: transcribe the separated dialogue.
         _update(job_id, JobStatus.TRANSCRIBING, 20)
         print(f"[{job_id}] Stage 2: Transcribe original dialogue")
-        from pipeline.transcribe import transcribe_audio
-        segments = transcribe_audio(dialogue_path)
 
+        from pipeline.transcribe import transcribe_audio
+
+        segments = transcribe_audio(dialogue_path)
+        print(f"  Whisper produced {len(segments)} segments")
+
+        # Stage 2b: identify speakers from the original extracted audio.
+        print(f"[{job_id}] Stage 2b: Speaker diarization")
+
+        from experiments.speech_intelligence.diarization import (
+            diarize_audio,
+            assign_speakers_to_segments,
+        )
+
+        diarization = diarize_audio(audio_path)
+
+        print(f"  Diarization model: {diarization.get('model')}")
+        print(f"  Detected speakers: {diarization.get('speakers', [])}")
+        print(
+            f"  Detected turns: "
+            f"{len(diarization.get('segments', []))}"
+        )
+
+        for warning in diarization.get("warnings", []):
+            print(f"  DIARIZATION WARNING: {warning}")
+
+        # Attach diarized speaker identities to Whisper transcript segments.
+        segments = assign_speakers_to_segments(
+            segments,
+            diarization,
+            min_overlap_ratio=0.2,
+        )
+
+        speaker_counts = {}
+
+        for segment in segments:
+            speaker = segment.get("speaker_id") or "UNKNOWN"
+            speaker_counts[speaker] = speaker_counts.get(speaker, 0) + 1
+
+        print(f"  Transcript speaker distribution: {speaker_counts}")
+
+        # Stage 2c: emotion analysis.
         from pipeline.emotion import analyze_emotions
+
         segments = analyze_emotions(dialogue_path, segments)
+
         save_segments(job_id, segments)
         print(f"  Got {len(segments)} original-dialogue segments")
 
         # Stages 3-6: translate, synthesize, align, and assemble per language.
         progress_per_lang = 60 // max(len(target_languages), 1)
+
         for lang_index, lang in enumerate(target_languages):
             lang_progress_start = 30 + lang_index * progress_per_lang
             print(f"[{job_id}] Processing language: {lang}")
 
-            _update(job_id, JobStatus.TRANSLATING, lang_progress_start + 5)
+            # Stage 3: translation.
+            _update(
+                job_id,
+                JobStatus.TRANSLATING,
+                lang_progress_start + 5,
+            )
+
             from pipeline.translate import translate_segments
+
             translated = translate_segments(segments, lang)
 
-            _update(job_id, JobStatus.DUBBING, lang_progress_start + 15)
+            # Stage 4: voice synthesis.
+            _update(
+                job_id,
+                JobStatus.DUBBING,
+                lang_progress_start + 15,
+            )
+
             tts_dir = os.path.join(job_work_dir, f"tts_{lang}")
+
             from pipeline.tts import synthesize_all_segments
-            segments_with_audio = synthesize_all_segments(translated, lang, tts_dir)
 
-            _update(job_id, JobStatus.DUBBING, lang_progress_start + 25)
-            dubbed_track = os.path.join(job_work_dir, f"dubbed_track_{lang}.wav")
+            segments_with_audio = synthesize_all_segments(
+                translated,
+                lang,
+                tts_dir,
+            )
+
+            # Stage 5: timing and audio mixing.
+            _update(
+                job_id,
+                JobStatus.DUBBING,
+                lang_progress_start + 25,
+            )
+
+            dubbed_track = os.path.join(
+                job_work_dir,
+                f"dubbed_track_{lang}.wav",
+            )
+
             from pipeline.align import align_and_mix
-            align_and_mix(segments_with_audio, duration_sec, dubbed_track)
 
-            _update(job_id, JobStatus.ASSEMBLING, lang_progress_start + 35)
+            align_and_mix(
+                segments_with_audio,
+                duration_sec,
+                dubbed_track,
+            )
+
+            # Stage 6: video assembly.
+            _update(
+                job_id,
+                JobStatus.ASSEMBLING,
+                lang_progress_start + 35,
+            )
+
             output_dir = os.path.join(job_work_dir, "outputs")
+
             from pipeline.assemble import assemble_video
+
             background_stems = {
-                key: path for key, path in (("music", music_path), ("effects", effects_path))
+                key: path
+                for key, path in (
+                    ("music", music_path),
+                    ("effects", effects_path),
+                )
                 if path and os.path.isfile(path)
             }
+
             dubbed_video = assemble_video(
                 video_path,
                 dubbed_track,
@@ -89,13 +188,23 @@ def run_pipeline(
             )
 
             from utils.srt import build_srt
+
             srt_path = build_srt(translated, lang, output_dir)
 
+            # Upload generated files and save output records.
             video_storage = f"{job_id}/dubbed_{lang}.mp4"
             srt_storage = f"{job_id}/subtitles_{lang}.srt"
+
             upload_file(dubbed_video, video_storage)
             upload_file(srt_path, srt_storage)
-            save_output(job_id, lang, video_storage, srt_storage)
+
+            save_output(
+                job_id,
+                lang,
+                video_storage,
+                srt_storage,
+            )
+
             outputs.append({
                 "language": lang,
                 "video_storage": video_storage,
@@ -104,12 +213,27 @@ def run_pipeline(
 
         _update(job_id, JobStatus.DONE, 100)
         print(f"[{job_id}] Pipeline complete!")
-        return {"success": True, "outputs": outputs}
+
+        return {
+            "success": True,
+            "outputs": outputs,
+        }
 
     except Exception as e:
         print(f"[{job_id}] FAILED: {e}")
-        update_job_status(job_id, JobStatus.FAILED, error=str(e))
-        return {"success": False, "error": str(e), "outputs": []}
+        traceback.print_exc()
+
+        update_job_status(
+            job_id,
+            JobStatus.FAILED,
+            error=str(e),
+        )
+
+        return {
+            "success": False,
+            "error": str(e),
+            "outputs": [],
+        }
 
 
 def _update(job_id: str, status: str, progress: int):

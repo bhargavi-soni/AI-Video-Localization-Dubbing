@@ -36,8 +36,13 @@ def test_align_silent_track_when_no_segments(tmp_path):
     assert os.path.exists(result)
 
 
-def test_assemble_missing_video():
+def test_assemble_missing_video(tmp_path):
     """Should raise FileNotFoundError for missing video."""
     from pipeline.assemble import assemble_video
     with pytest.raises(FileNotFoundError):
-        assemble_video("no_video.mp4", "no_audio.wav", "es")
+        assemble_video(
+            "no_video.mp4",
+            "no_audio.wav",
+            "es",
+            str(tmp_path)
+        )

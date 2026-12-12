@@ -1,11 +1,79 @@
+
 """
 align.py — Stage 5 of the DubFlow pipeline.
-Fits each TTS segment into its time slot and mixes into one dubbed audio track.
+
+Fits TTS segments into the available timeline, preserves speech,
+detects timing conflicts, and mixes the final dubbed audio track.
 """
 
+import math
 import os
 import subprocess
 import tempfile
+
+
+DEFAULT_MAX_SPEEDUP = 1.5
+
+
+def _run_ffmpeg(cmd, error_message):
+    """Run FFmpeg and raise a useful error if it fails."""
+
+    result = subprocess.run(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"{error_message}: {result.stderr[-3000:]}"
+        )
+
+
+def _validate_segment(seg, index, video_duration):
+    """Validate the timing and audio path of one segment."""
+
+    segment_id = seg.get("id", index)
+
+    try:
+        start = float(seg["start"])
+        end = float(seg["end"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError(
+            f"Segment {segment_id} has invalid timestamps."
+        ) from exc
+
+    if (
+        not math.isfinite(start)
+        or not math.isfinite(end)
+        or start < 0
+        or end <= start
+    ):
+        raise ValueError(
+            f"Segment {segment_id} has invalid timing: "
+            f"start={start}, end={end}."
+        )
+
+    if start >= video_duration:
+        raise ValueError(
+            f"Segment {segment_id} starts outside the video."
+        )
+
+    audio_path = seg.get("audio_path")
+
+    if not audio_path:
+        raise FileNotFoundError(
+            f"Segment {segment_id} has no audio_path."
+        )
+
+    if not os.path.isfile(audio_path):
+        raise FileNotFoundError(
+            f"Segment {segment_id} audio file does not exist: "
+            f"{audio_path}"
+        )
+
+    return start, end, audio_path
 
 
 def align_and_mix(
@@ -14,49 +82,142 @@ def align_and_mix(
     output_path: str = "dubbed_track.wav",
     sample_rate: int = 44100,
 ) -> str:
-    """Fit each segment's TTS audio to its time slot, then mix into one track."""
+    """Fit TTS clips into the timeline and mix the final dubbed track."""
+
     print(f"Aligning {len(segments)} segments...")
 
-    fitted_files = []
-    temp_dir = tempfile.mkdtemp(prefix="dubflow_")
+    try:
+        video_duration = float(video_duration)
+        sample_rate = int(sample_rate)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            "Video duration and sample rate must be valid numbers."
+        ) from exc
 
-    for seg in segments:
-        audio_path = seg.get("audio_path")
-        if not audio_path or not os.path.exists(audio_path):
-            print(f"  Skipping segment {seg['id']}: no audio file")
-            continue
+    if not math.isfinite(video_duration) or video_duration <= 0:
+        raise ValueError("Video duration must be greater than zero.")
 
-        slot_duration = seg["end"] - seg["start"]
-        tts_duration = seg.get("tts_duration", slot_duration)
+    if sample_rate <= 0:
+        raise ValueError("Sample rate must be greater than zero.")
 
-        fitted_path = _fit_to_slot(
-            audio_path=audio_path,
-            slot_duration=slot_duration,
-            tts_duration=tts_duration,
-            seg_id=seg["id"],
-            temp_dir=temp_dir,
+    try:
+        max_speedup = float(
+            os.getenv(
+                "DUBFLOW_MAX_TTS_SPEEDUP",
+                str(DEFAULT_MAX_SPEEDUP)
+            )
         )
-        fitted_files.append({"path": fitted_path, "start": seg["start"]})
+    except ValueError as exc:
+        raise ValueError(
+            "DUBFLOW_MAX_TTS_SPEEDUP must be a number."
+        ) from exc
 
-    result = _mix_to_timeline(
-        fitted_files=fitted_files,
-        video_duration=video_duration,
-        output_path=output_path,
-        sample_rate=sample_rate,
+    if not math.isfinite(max_speedup) or max_speedup < 1.0:
+        raise ValueError(
+            "DUBFLOW_MAX_TTS_SPEEDUP must be at least 1.0."
+        )
+
+    if not segments:
+        print("No speech segments. Creating a silent track.")
+
+        return _mix_to_timeline(
+            fitted_files=[],
+            video_duration=video_duration,
+            output_path=output_path,
+            sample_rate=sample_rate,
+        )
+
+    # Sort by timeline position without changing the caller's list.
+    ordered = sorted(
+        segments,
+        key=lambda seg: float(seg["start"])
     )
 
-    # Clean up temporary fitted files
-    for item in fitted_files:
-        try:
-            os.remove(item["path"])
-        except Exception:
-            pass
-    try:
-        os.rmdir(temp_dir)
-    except Exception:
-        pass
+    validated = []
 
-    print(f"Mixed audio saved to: {output_path}")
+    for index, seg in enumerate(ordered):
+        start, end, audio_path = _validate_segment(
+            seg,
+            index,
+            video_duration,
+        )
+
+        validated.append({
+            "segment": seg,
+            "start": start,
+            "end": end,
+            "audio_path": audio_path,
+            "id": seg.get("id", index),
+        })
+
+    fitted_files = []
+
+    with tempfile.TemporaryDirectory(
+        prefix="dubflow_align_"
+    ) as temp_dir:
+
+        for index, item in enumerate(validated):
+
+            start = item["start"]
+            original_end = min(
+                item["end"],
+                video_duration
+            )
+
+            # Give translated speech room until the next speech segment.
+            if index + 1 < len(validated):
+                next_start = validated[index + 1]["start"]
+                slot_end = min(next_start, video_duration)
+            else:
+                slot_end = original_end
+
+            slot_duration = slot_end - start
+
+            # Overlapping source timestamps can produce zero or negative
+            # available slots. Preserve the original segment duration.
+            if slot_duration <= 0:
+                slot_duration = original_end - start
+
+            segment = item["segment"]
+
+            try:
+                tts_duration = float(
+                    segment.get("tts_duration", 0)
+                )
+            except (TypeError, ValueError):
+                tts_duration = 0
+
+            if not math.isfinite(tts_duration) or tts_duration <= 0:
+                tts_duration = 0
+
+            fitted_path = _fit_to_slot(
+                audio_path=item["audio_path"],
+                slot_duration=slot_duration,
+                tts_duration=tts_duration,
+                seg_id=item["id"],
+                temp_dir=temp_dir,
+                max_speedup=max_speedup,
+            )
+
+            fitted_files.append({
+                "path": fitted_path,
+                "start": start,
+                "id": item["id"],
+                "slot_duration": slot_duration,
+            })
+
+        # Report actual fitted clip overlaps before mixing.
+        _report_overlaps(fitted_files)
+
+        result = _mix_to_timeline(
+            fitted_files=fitted_files,
+            video_duration=video_duration,
+            output_path=output_path,
+            sample_rate=sample_rate,
+        )
+
+    print(f"Mixed audio saved to: {result}")
+
     return result
 
 
@@ -66,29 +227,142 @@ def _fit_to_slot(
     tts_duration: float,
     seg_id: int,
     temp_dir: str,
+    max_speedup: float = DEFAULT_MAX_SPEEDUP,
 ) -> str:
-    """Speed up (max 1.25x) or leave alone a TTS clip to fit its time slot."""
-    output_path = os.path.join(temp_dir, f"_fitted_{seg_id}.wav")
+    """Speed up a TTS clip when necessary without cutting off speech."""
 
-    if tts_duration <= 0 or slot_duration <= 0:
-        ratio = 1.0
-    else:
-        ratio = tts_duration / slot_duration  # > 1 means TTS is longer than slot
+    output_path = os.path.join(
+        temp_dir,
+        f"_fitted_{seg_id}.wav"
+    )
+
+    if not os.path.isfile(audio_path):
+        raise FileNotFoundError(
+            f"Audio file for segment {seg_id} not found: {audio_path}"
+        )
+
+    if slot_duration <= 0:
+        raise ValueError(
+            f"Segment {seg_id} has no available timeline slot."
+        )
+
+    if tts_duration <= 0:
+        raise ValueError(
+            f"Segment {seg_id} has an invalid TTS duration."
+        )
+
+    ratio = tts_duration / slot_duration
 
     if ratio <= 1.0:
-        cmd = ["ffmpeg", "-y", "-i", audio_path, output_path]
-    else:
-        atempo = min(ratio, 1.25)
-        if ratio > 1.25:
-            print(f"  Segment {seg_id}: TTS ({tts_duration:.1f}s) > slot ({slot_duration:.1f}s), capping at 1.25x")
-        cmd = ["ffmpeg", "-y", "-i", audio_path, "-filter:a", f"atempo={atempo:.4f}", output_path]
+        print(
+            f"  Segment {seg_id}: fits naturally "
+            f"({tts_duration:.2f}s / {slot_duration:.2f}s)"
+        )
 
-    result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    if result.returncode != 0:
-        err = result.stderr.decode("utf-8", errors="ignore")
-        raise RuntimeError(f"ffmpeg could not fit segment {seg_id}: {err}")
+        cmd = [
+            "ffmpeg", "-y",
+            "-i", audio_path,
+            "-ar", "44100",
+            "-ac", "1",
+            "-c:a", "pcm_s16le",
+            output_path,
+        ]
+
+    else:
+        speedup = min(ratio, max_speedup)
+
+        if ratio > max_speedup:
+            print(
+                f"  WARNING Segment {seg_id}: speech needs "
+                f"{ratio:.2f}x speed-up but limit is "
+                f"{max_speedup:.2f}x. Preserving the full clip; "
+                "it may overlap the following segment."
+            )
+        else:
+            print(
+                f"  Segment {seg_id}: applying "
+                f"{speedup:.2f}x speed-up."
+            )
+
+        cmd = [
+            "ffmpeg", "-y",
+            "-i", audio_path,
+            "-filter:a", f"atempo={speedup:.4f}",
+            "-ar", "44100",
+            "-ac", "1",
+            "-c:a", "pcm_s16le",
+            output_path,
+        ]
+
+    _run_ffmpeg(
+        cmd,
+        f"FFmpeg could not fit segment {seg_id}"
+    )
+
+    if not os.path.isfile(output_path) or os.path.getsize(output_path) == 0:
+        raise RuntimeError(
+            f"FFmpeg produced an empty fitted clip for segment {seg_id}."
+        )
+
     return output_path
 
+
+def _report_overlaps(fitted_files):
+    """Report clips that extend into the following segment."""
+
+    ordered = sorted(
+        fitted_files,
+        key=lambda item: item["start"]
+    )
+
+    for current, following in zip(ordered, ordered[1:]):
+
+        try:
+            duration = _probe_duration(current["path"])
+        except RuntimeError:
+            continue
+
+        actual_end = current["start"] + duration
+
+        if actual_end > following["start"] + 0.02:
+            overlap = actual_end - following["start"]
+
+            print(
+                f"  WARNING Segments {current['id']} and "
+                f"{following['id']} overlap by {overlap:.2f}s."
+            )
+
+
+def _probe_duration(audio_path):
+    """Get actual audio duration using ffprobe."""
+
+    result = subprocess.run(
+        [
+            "ffprobe",
+            "-v", "error",
+            "-show_entries", "format=duration",
+            "-of", "default=noprint_wrappers=1:nokey=1",
+            audio_path,
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=20,
+    )
+
+    try:
+        duration = float(result.stdout.strip())
+    except ValueError as exc:
+        raise RuntimeError(
+            f"Could not read duration of {audio_path}."
+        ) from exc
+
+    if not math.isfinite(duration) or duration <= 0:
+        raise RuntimeError(
+            f"Invalid audio duration for {audio_path}."
+        )
+
+    return duration
 
 
 def _mix_to_timeline(
@@ -97,32 +371,32 @@ def _mix_to_timeline(
     output_path: str,
     sample_rate: int,
 ) -> str:
-    """Place audio clips on a full-length silent timeline."""
+    """Place fitted audio clips on a full-length silent timeline."""
 
-    os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
+    os.makedirs(
+        os.path.dirname(output_path) or ".",
+        exist_ok=True
+    )
 
-    # Create a full-length silent track if there are no speech clips.
     if not fitted_files:
         cmd = [
             "ffmpeg", "-y",
             "-f", "lavfi",
             "-i", f"anullsrc=r={sample_rate}:cl=mono",
             "-t", str(video_duration),
+            "-ar", str(sample_rate),
+            "-ac", "1",
             "-c:a", "pcm_s16le",
             output_path,
         ]
 
-        result = subprocess.run(
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+        _run_ffmpeg(
+            cmd,
+            "Creating silent track failed"
         )
-
-        if result.returncode != 0:
-            err = result.stderr.decode("utf-8", errors="ignore")
-            raise RuntimeError(f"Creating silent track failed: {err}")
 
         return output_path
 
-    # Input 0 is a silent track lasting the entire video.
     inputs = [
         "-f", "lavfi",
         "-i", f"anullsrc=r={sample_rate}:cl=mono",
@@ -132,23 +406,32 @@ def _mix_to_timeline(
     mix_inputs = ["[0:a]"]
 
     for i, item in enumerate(fitted_files, start=1):
-        inputs.extend(["-i", item["path"]])
 
-        delay_ms = max(0, int(item["start"] * 1000))
+        inputs.extend([
+            "-i",
+            item["path"]
+        ])
+
+        delay_ms = max(
+            0,
+            int(round(item["start"] * 1000))
+        )
 
         filter_parts.append(
             f"[{i}:a]adelay={delay_ms}|{delay_ms}[d{i}]"
         )
+
         mix_inputs.append(f"[d{i}]")
 
-    # The first input (silence) determines the full output duration.
     mix_filter = (
         "".join(mix_inputs)
         + f"amix=inputs={len(mix_inputs)}:"
           "duration=first:normalize=0[out]"
     )
 
-    filter_complex = ";".join(filter_parts + [mix_filter])
+    filter_complex = ";".join(
+        filter_parts + [mix_filter]
+    )
 
     cmd = (
         ["ffmpeg", "-y"]
@@ -158,17 +441,20 @@ def _mix_to_timeline(
             "-map", "[out]",
             "-t", str(video_duration),
             "-ar", str(sample_rate),
+            "-ac", "1",
             "-c:a", "pcm_s16le",
             output_path,
         ]
     )
 
-    result = subprocess.run(
-        cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    _run_ffmpeg(
+        cmd,
+        "FFmpeg timeline mixing failed"
     )
 
-    if result.returncode != 0:
-        err = result.stderr.decode("utf-8", errors="ignore")
-        raise RuntimeError(f"FFmpeg mixing failed: {err}")
+    if not os.path.isfile(output_path) or os.path.getsize(output_path) == 0:
+        raise RuntimeError(
+            "Timeline mixing produced an empty output file."
+        )
 
     return output_path
