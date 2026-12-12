@@ -1,0 +1,3 @@
+pyannote.audio>=3.3,<5
+torch
+torchaudio
