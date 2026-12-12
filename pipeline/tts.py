@@ -1,68 +1,353 @@
+
 """
-tts.py — Stage 4 of the DubFlow pipeline.
-Converts translated text segments to speech audio using edge-tts.
+DubFlow Stage 4: ElevenLabs TTS with character voice casting.
+
+Priority:
+1. Explicit segment voice_id
+2. Character voice mapping
+3. Diarized speaker voice mapping
+4. Character age/gender profile
+5. Existing default voice fallback
+
+Keeps the original synthesize_all_segments interface.
 """
 
-import asyncio
+import json
 import os
+import re
 import subprocess
-import edge_tts
+from pathlib import Path
+from typing import Any
+
+import requests
+
+from pipeline.voice_registry import select_character_voice
 
 
-from config import TTS_VOICES as VOICES  # language code -> edge-tts voice (all 20 languages)
+API_URL = "https://api.elevenlabs.io/v1/text-to-speech/{voice_id}"
+
+DEFAULT_VOICE_ID = "hpp4J3VqNfWAUOO0d1Us"
+DEFAULT_MODEL_ID = "eleven_v4"
 
 
-def synthesize_segment(segment: dict, language: str, output_dir: str = "tts_segments") -> dict:
-    """Convert one segment's translated text to a speech audio file."""
+LANGUAGE_CODES = {
+    "es": "es", "hi": "hi", "fr": "fr", "de": "de", "pt": "pt",
+    "it": "it", "ja": "ja", "zh": "zh", "ar": "ar", "ko": "ko",
+    "ta": "ta", "te": "te", "bn": "bn", "mr": "mr", "ur": "ur",
+    "nl": "nl", "sv": "sv", "tr": "tr", "vi": "vi", "th": "th",
+}
+
+
+DELIVERY_TAGS = {
+    "whisper": "[whispers]",
+    "whispering": "[whispers]",
+    "shout": "[shouts]",
+    "shouting": "[shouts]",
+    "excited": "[excited]",
+    "sad": "[sad]",
+    "laughing": "[laughs]",
+    "laugh": "[laughs]",
+    "sigh": "[sighs]",
+    "sighing": "[sighs]",
+    "angry": "[angry]",
+    "curious": "[curious]",
+    "sarcastic": "[sarcastic]",
+    "happy": "[excited]",
+    "fearful": "[fearful]",
+    "surprised": "[surprised]",
+    "disgusted": "[disgusted]",
+}
+
+
+def _speaker_voice_map():
+    raw = os.getenv("ELEVENLABS_SPEAKER_VOICES", "").strip()
+
+    if not raw:
+        return {}
+
+    try:
+        value = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError(
+            "ELEVENLABS_SPEAKER_VOICES must be valid JSON."
+        ) from exc
+
+    if not isinstance(value, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) and v.strip()
+        for k, v in value.items()
+    ):
+        raise ValueError(
+            "ELEVENLABS_SPEAKER_VOICES must map speaker IDs to voice IDs."
+        )
+
+    return value
+
+
+def _get_voice_id(segment, voice_map):
+    selected = select_character_voice(segment, voice_map)
+
+    if selected:
+        return selected
+
+    voice_id = os.getenv(
+        "ELEVENLABS_VOICE_ID",
+        DEFAULT_VOICE_ID
+    ).strip()
+
+    if not voice_id:
+        raise RuntimeError("ELEVENLABS_VOICE_ID is empty.")
+
+    return voice_id
+
+
+def _safe_segment_id(segment, index):
+    raw = str(segment.get("id", index))
+    safe = re.sub(r"[^A-Za-z0-9_.-]", "_", raw)
+    return safe or str(index)
+
+
+def _text_for_segment(segment):
+    text = segment.get("translated_text")
+
+    if text is None or not str(text).strip():
+        raise ValueError(
+            f"Segment {segment.get('id', '?')} has no translated_text."
+        )
+
+    return str(text).strip()
+
+
+def _delivery_prefix(segment):
+    cue = (
+        segment.get("delivery")
+        or segment.get("emotion")
+        or segment.get("emotion_label")
+    )
+
+    if not isinstance(cue, str):
+        return ""
+
+    # Avoid exaggerating low-confidence emotion predictions.
+    if segment.get("emotion_source") == "iic/emotion2vec_plus_large":
+        try:
+            confidence = float(
+                segment.get("emotion_confidence", 0.0)
+            )
+        except (TypeError, ValueError):
+            confidence = 0.0
+
+        if confidence < 0.55 or cue.strip().lower() == "neutral":
+            return ""
+
+    tag = DELIVERY_TAGS.get(cue.strip().lower())
+
+    return f"{tag} " if tag else ""
+
+
+def synthesize_segment(
+    segment,
+    language,
+    output_dir="tts_segments",
+    *,
+    previous_text=None,
+    next_text=None,
+    voice_map=None,
+    index=0,
+):
+    """Generate one translated segment."""
+
+    api_key = os.getenv("ELEVENLABS_API_KEY", "").strip()
+
+    if not api_key:
+        raise RuntimeError(
+            "ELEVENLABS_API_KEY is missing. Check your .env file."
+        )
+
+    text = _delivery_prefix(segment) + _text_for_segment(segment)
+
+    voice_id = _get_voice_id(segment, voice_map or {})
+
+    model_id = os.getenv(
+        "ELEVENLABS_MODEL_ID",
+        DEFAULT_MODEL_ID
+    ).strip()
+
+    output_format = os.getenv(
+        "ELEVENLABS_OUTPUT_FORMAT",
+        "mp3_44100_128"
+    ).strip()
+
+    try:
+        stability = float(
+            os.getenv("ELEVENLABS_STABILITY", "0.45")
+        )
+
+        similarity = float(
+            os.getenv("ELEVENLABS_SIMILARITY_BOOST", "0.75")
+        )
+
+    except ValueError as exc:
+        raise ValueError(
+            "ElevenLabs stability and similarity must be numbers."
+        ) from exc
+
+    if not 0 <= stability <= 1 or not 0 <= similarity <= 1:
+        raise ValueError(
+            "ElevenLabs stability and similarity must be between 0 and 1."
+        )
+
+    lang = (
+        str(language)
+        .strip()
+        .lower()
+        .replace("_", "-")
+        .split("-")[0]
+    )
+
+    payload: dict[str, Any] = {
+        "text": text,
+        "model_id": model_id,
+        "voice_settings": {
+            "stability": stability,
+            "similarity_boost": similarity,
+        },
+    }
+
+    if lang in LANGUAGE_CODES:
+        payload["language_code"] = LANGUAGE_CODES[lang]
+
+    if previous_text:
+        payload["previous_text"] = previous_text[-2500:]
+
+    if next_text:
+        payload["next_text"] = next_text[:2500]
+
     os.makedirs(output_dir, exist_ok=True)
 
-    text = segment.get("translated_text") or segment.get("text", "")
-    seg_id = segment["id"]
-    output_path = os.path.join(output_dir, f"seg_{seg_id}.mp3")
+    output_path = (
+        Path(output_dir)
+        / f"seg_{_safe_segment_id(segment, index)}.mp3"
+    )
 
-    if language not in VOICES:
-        raise ValueError(f"No TTS voice configured for language '{language}'")
-    voice = VOICES[language]
+    try:
+        response = requests.post(
+            API_URL.format(voice_id=voice_id),
+            params={"output_format": output_format},
+            headers={
+                "xi-api-key": api_key,
+                "Content-Type": "application/json",
+                "Accept": "audio/mpeg",
+            },
+            json=payload,
+            timeout=(15, 180),
+        )
 
-    asyncio.run(_synthesize(text, voice, output_path))
+    except requests.RequestException as exc:
+        raise RuntimeError(
+            f"ElevenLabs request failed for segment "
+            f"{segment.get('id', index)}: {exc}"
+        ) from exc
 
-    duration = _get_duration(output_path)
+    if not response.ok:
+        try:
+            detail = response.json()
+        except ValueError:
+            detail = response.text[:1000]
+
+        raise RuntimeError(
+            f"ElevenLabs returned HTTP {response.status_code}: {detail}"
+        )
+
+    if not response.content:
+        raise RuntimeError("ElevenLabs returned empty audio.")
+
+    output_path.write_bytes(response.content)
+
+    duration = _get_duration(str(output_path))
+
+    if duration <= 0:
+        output_path.unlink(missing_ok=True)
+        raise RuntimeError("Generated audio is invalid.")
 
     result = dict(segment)
-    result["audio_path"] = output_path
+
+    result["audio_path"] = str(output_path)
     result["tts_duration"] = duration
+    result["tts_provider"] = "elevenlabs"
+    result["tts_model"] = model_id
+    result["tts_voice_id"] = voice_id
+
     return result
 
 
-async def _synthesize(text: str, voice: str, output_path: str) -> None:
-    """Async function that calls edge-tts to generate speech."""
-    communicate = edge_tts.Communicate(text, voice)
-    await communicate.save(output_path)
+def synthesize_all_segments(
+    segments,
+    language,
+    output_dir="tts_segments",
+):
+    """Generate segments with consistent character and speaker casting."""
+
+    if not segments:
+        return []
+
+    voice_map = _speaker_voice_map()
+
+    results = []
+
+    for index, segment in enumerate(segments):
+
+        previous = (
+            _text_for_segment(segments[index - 1])
+            if index > 0 else None
+        )
+
+        following = (
+            _text_for_segment(segments[index + 1])
+            if index + 1 < len(segments) else None
+        )
+
+        result = synthesize_segment(
+            segment,
+            language,
+            output_dir,
+            previous_text=previous,
+            next_text=following,
+            voice_map=voice_map,
+            index=index,
+        )
+
+        results.append(result)
+
+    return results
 
 
-def synthesize_all_segments(segments: list[dict], language: str, output_dir: str = "tts_segments") -> list[dict]:
-    """Convert all segments to speech. Shows progress as it goes."""
-    print(f"Synthesizing {len(segments)} segments in {language}...")
-    result = []
+def _get_duration(file_path):
+    """Read generated audio duration using ffprobe."""
 
-    for i, seg in enumerate(segments):
-        print(f"  Segment {i+1}/{len(segments)}: {seg.get('translated_text', '')[:40]}...")
-        updated_seg = synthesize_segment(seg, language, output_dir)
-        result.append(updated_seg)
-
-    print("TTS synthesis complete.")
-    return result
-
-
-def _get_duration(file_path: str) -> float:
-    """Get duration of an audio file in seconds using ffprobe."""
-    result = subprocess.run([
-        "ffprobe", "-v", "error",
-        "-show_entries", "format=duration",
-        "-of", "default=noprint_wrappers=1:nokey=1",
-        file_path
-    ], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
-        return float(result.stdout.decode("utf-8").strip())
-    except ValueError:
-        return 0.0
+        result = subprocess.run(
+            [
+                "ffprobe",
+                "-v", "error",
+                "-show_entries", "format=duration",
+                "-of", "default=noprint_wrappers=1:nokey=1",
+                file_path,
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=20,
+        )
+
+        return float(result.stdout.strip())
+
+    except (
+        subprocess.SubprocessError,
+        ValueError,
+        FileNotFoundError,
+    ) as exc:
+
+        raise RuntimeError(
+            "Could not read generated audio duration. "
+            "Ensure FFmpeg and ffprobe are installed."
+        ) from exc
