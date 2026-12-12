@@ -1,13 +1,15 @@
 # Speech model comparison
 
-| Model/version | Language | Speakers | Clip length | Runtime | Observed issues |
-|---|---|---:|---:|---:|---|
-| pyannote/speaker-diarization-3.1 | English | 2 | 30s | N/A | DLL blocked by Application Control policy |
+## Current status
+
+| Model/version | Intended test | Real inference completed | Result |
+|---|---|---:|---|
+| pyannote/speaker-diarization-3.1 | English, 2 speakers, 30-second sample | No | Blocked by local Windows Application Control / dependency loading |
 
 ## Known limitations
-- pandas DLL blocked by Application Control policy on this machine
-- Real inference could not be tested
-- Model access granted on Hugging Face successfully
-- HF_TOKEN set successfully
-- All 3 contract tests passed
-- torchcodec not installed correctly
+
+- The local machine blocked a required dependency DLL, so real model inference was not completed.
+- Hugging Face model access was granted, but access approval alone does not verify that inference works.
+- The three original contract tests verified only output validation and overlap grouping; they did not verify model inference.
+- The demo produced zero turns. This is **not** evidence of successful diarization and must be retested using a known speech sample on a compatible runtime.
+- The updated adapter defaults to `pyannote/speaker-diarization-community-1` and supports both current `DiarizeOutput` and legacy `Annotation` return types.
