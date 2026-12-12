@@ -1,21 +1,26 @@
-﻿import os
+import math
+import os
+import re
 import tempfile
 import time
+from difflib import SequenceMatcher
 
 from dotenv import load_dotenv
 from groq import Groq
 
-from config import WHISPER_MODEL
+from config import AUDIO_CHUNK_SEC, WHISPER_MODEL
 from utils.ffmpeg_utils import get_duration, split_audio
 
 load_dotenv()
 
-CHUNK_DURATION_SEC = 300
+CHUNK_DURATION_SEC = AUDIO_CHUNK_SEC
+CHUNK_OVERLAP_SEC = 2
 MAX_RETRIES = 3
+DUPLICATE_TEXT_SIMILARITY = 0.92
 
 
 def transcribe_audio(audio_path: str, language: str = None) -> list[dict]:
-    """Transcribe audio with Groq Whisper and return timestamped segments."""
+    """Transcribe audio and return validated, globally timestamped segments."""
     if not os.path.isfile(audio_path):
         raise FileNotFoundError(f"Audio file not found: {audio_path}")
 
@@ -24,74 +29,114 @@ def transcribe_audio(audio_path: str, language: str = None) -> list[dict]:
         raise ValueError("GROQ_API_KEY not found in .env file")
 
     duration = get_duration(audio_path)
-    if duration <= 0:
+    if not math.isfinite(duration) or duration <= 0:
         raise ValueError("Audio has an invalid or zero duration")
 
     client = Groq(api_key=api_key)
-    all_segments = []
 
     if duration <= CHUNK_DURATION_SEC:
         print("Transcribing audio...")
-        all_segments.extend(
-            _transcribe_chunk(client, audio_path, 0, language)
-        )
+        segments = _transcribe_chunk(client, audio_path, 0, language)
     else:
-        total_chunks = int(
-            (duration + CHUNK_DURATION_SEC - 1) // CHUNK_DURATION_SEC
-        )
+        if CHUNK_OVERLAP_SEC < 0 or CHUNK_OVERLAP_SEC >= CHUNK_DURATION_SEC:
+            raise ValueError("Chunk overlap must be >= 0 and smaller than chunk duration")
+
+        stride = CHUNK_DURATION_SEC - CHUNK_OVERLAP_SEC
+        total_chunks = int(math.ceil(duration / stride))
         print(
             f"Audio is {duration:.1f}s long. "
-            f"Splitting into {total_chunks} chunks..."
+            f"Transcribing in {total_chunks} overlapping chunks..."
         )
 
+        segments = []
         with tempfile.TemporaryDirectory(prefix="dubflow_chunks_") as temp_dir:
-            for chunk_index, start_sec in enumerate(
-                range(0, int(duration), CHUNK_DURATION_SEC)
-            ):
-                chunk_duration = min(
-                    CHUNK_DURATION_SEC,
-                    duration - start_sec,
-                )
-                chunk_path = os.path.join(
-                    temp_dir,
-                    f"chunk_{chunk_index + 1}.wav",
-                )
+            start_sec = 0.0
+            chunk_index = 0
 
-                print(
-                    f"Transcribing chunk {chunk_index + 1}/"
-                    f"{total_chunks}..."
-                )
+            while start_sec < duration:
+                chunk_index += 1
+                chunk_duration = min(CHUNK_DURATION_SEC, duration - start_sec)
+                chunk_path = os.path.join(temp_dir, f"chunk_{chunk_index}.wav")
 
-                split_audio(
-                    audio_path,
-                    start_sec,
-                    chunk_duration,
-                    chunk_path,
-                )
+                print(f"Transcribing chunk {chunk_index}/{total_chunks}...")
+                split_audio(audio_path, start_sec, chunk_duration, chunk_path)
 
                 chunk_segments = _transcribe_chunk(
-                    client,
-                    chunk_path,
-                    start_sec,
-                    language,
+                    client, chunk_path, start_sec, language
                 )
-                all_segments.extend(chunk_segments)
+                segments.extend(chunk_segments)
+                start_sec += stride
 
-    # Assign sequential IDs across all chunks.
-    for index, segment in enumerate(all_segments):
+    segments = _deduplicate_segments(segments)
+    segments.sort(key=lambda item: (item["start"], item["end"]))
+
+    for index, segment in enumerate(segments):
         segment["id"] = index
 
-    print(f"Transcription complete: {len(all_segments)} segments.")
-    return all_segments
+    if not segments:
+        raise RuntimeError("Transcription produced no usable speech segments")
+
+    print(f"Transcription complete: {len(segments)} segments.")
+    return segments
+
+
+def _normalize_text(value: str) -> str:
+    """Normalize text conservatively for overlap duplicate comparison."""
+    return re.sub(r"[^\w]+", " ", value.casefold()).strip()
+
+
+def _deduplicate_segments(segments: list[dict]) -> list[dict]:
+    """Remove highly similar segments only when their timestamps overlap."""
+    ordered = sorted(segments, key=lambda item: (item["start"], item["end"]))
+    kept = []
+
+    for candidate in ordered:
+        candidate_text = _normalize_text(candidate.get("text", ""))
+        duplicate_index = None
+
+        if candidate_text:
+            for index in range(max(0, len(kept) - 8), len(kept)):
+                previous = kept[index]
+                previous_text = _normalize_text(previous.get("text", ""))
+                if not previous_text:
+                    continue
+
+                overlap = min(previous["end"], candidate["end"]) - max(
+                    previous["start"], candidate["start"]
+                )
+                shorter_duration = min(
+                    previous["end"] - previous["start"],
+                    candidate["end"] - candidate["start"],
+                )
+                if shorter_duration <= 0 or overlap <= 0:
+                    continue
+
+                similarity = SequenceMatcher(
+                    None, previous_text, candidate_text
+                ).ratio()
+                if (
+                    similarity >= DUPLICATE_TEXT_SIMILARITY
+                    and overlap / shorter_duration >= 0.5
+                ):
+                    duplicate_index = index
+                    break
+
+        if duplicate_index is None:
+            kept.append(candidate)
+        else:
+            # Keep the earlier chunk's version; it has the earlier context.
+            continue
+
+    return kept
 
 
 def _transcribe_chunk(
-    client: Groq,
+    client,
     chunk_path: str,
     offset_sec: float,
     language: str = None,
 ) -> list[dict]:
-    """Transcribe one audio file and adjust timestamps by its offset."""
+    """Transcribe one audio chunk and validate its offset-adjusted segments."""
     for attempt in range(MAX_RETRIES):
         try:
             with open(chunk_path, "rb") as audio_file:
@@ -101,48 +146,62 @@ def _transcribe_chunk(
                     "response_format": "verbose_json",
                     "timestamp_granularities": ["segment"],
                 }
-
                 if language:
                     request_args["language"] = language
 
-                response = client.audio.transcriptions.create(
-                    **request_args
-                )
+                response = client.audio.transcriptions.create(**request_args)
 
             raw_segments = response.segments
-
             if not raw_segments:
-                raise RuntimeError(
-                    "Groq returned no timestamped segments"
-                )
+                raise RuntimeError("Groq returned no timestamped segments")
 
             segments = []
-
             for raw in raw_segments:
                 if isinstance(raw, dict):
-                    start = raw["start"]
-                    end = raw["end"]
-                    text = raw["text"]
+                    start = raw.get("start")
+                    end = raw.get("end")
+                    text = raw.get("text", "")
                 else:
                     start = raw.start
                     end = raw.end
                     text = raw.text
 
+                try:
+                    local_start = float(start)
+                    local_end = float(end)
+                except (TypeError, ValueError) as exc:
+                    raise RuntimeError("Groq returned non-numeric segment timestamps") from exc
+
+                segment_text = str(text).strip()
+                if (
+                    not math.isfinite(local_start)
+                    or not math.isfinite(local_end)
+                    or local_start < 0
+                    or local_end <= local_start
+                    or not segment_text
+                ):
+                    # Whisper sometimes returns a blank or zero-length segment
+                    # (silence, music). Skip it instead of failing the whole job.
+                    print(f"  Skipping unusable segment ({start}-{end}): {segment_text!r}")
+                    continue
+
                 segments.append({
                     "id": len(segments),
-                    "start": float(start) + offset_sec,
-                    "end": float(end) + offset_sec,
-                    "text": str(text).strip(),
+                    "start": local_start + offset_sec,
+                    "end": local_end + offset_sec,
+                    "text": segment_text,
                     "speaker": "SPEAKER_1",
                 })
+
+            if not segments:
+                raise RuntimeError("Groq returned no usable speech segments")
 
             return segments
 
         except Exception as exc:
             if attempt == MAX_RETRIES - 1:
                 raise RuntimeError(
-                    f"Transcription failed after {MAX_RETRIES} attempts: "
-                    f"{exc}"
+                    f"Transcription failed after {MAX_RETRIES} attempts: {exc}"
                 ) from exc
 
             wait = 2 ** attempt
