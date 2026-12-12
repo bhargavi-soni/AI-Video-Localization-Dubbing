@@ -180,7 +180,10 @@ def _transcribe_chunk(
                     or local_end <= local_start
                     or not segment_text
                 ):
-                    raise RuntimeError("Groq returned an invalid or empty speech segment")
+                    # Whisper sometimes returns a blank or zero-length segment
+                    # (silence, music). Skip it instead of failing the whole job.
+                    print(f"  Skipping unusable segment ({start}-{end}): {segment_text!r}")
+                    continue
 
                 segments.append({
                     "id": len(segments),
@@ -189,6 +192,9 @@ def _transcribe_chunk(
                     "text": segment_text,
                     "speaker": "SPEAKER_1",
                 })
+
+            if not segments:
+                raise RuntimeError("Groq returned no usable speech segments")
 
             return segments
 

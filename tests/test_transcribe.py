@@ -130,6 +130,26 @@ class TestTranscription(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 _transcribe_chunk(fake_client, audio.name, offset_sec=0)
 
+    def test_skips_blank_segments_instead_of_failing(self):
+        fake_response = SimpleNamespace(
+            segments=[
+                SimpleNamespace(start=0.0, end=2.0, text="Hello there."),
+                SimpleNamespace(start=2.0, end=3.5, text="   "),
+                SimpleNamespace(start=3.5, end=5.0, text="General Kenobi."),
+            ]
+        )
+        fake_client = SimpleNamespace(
+            audio=SimpleNamespace(
+                transcriptions=SimpleNamespace(
+                    create=lambda **kwargs: fake_response
+                )
+            )
+        )
+        with tempfile.NamedTemporaryFile(suffix=".wav") as audio:
+            result = _transcribe_chunk(fake_client, audio.name, offset_sec=0)
+        self.assertEqual([s["text"] for s in result], ["Hello there.", "General Kenobi."])
+        self.assertEqual([s["id"] for s in result], [0, 1])
+
     def test_passes_requested_language_to_groq(self):
         captured = {}
         fake_response = SimpleNamespace(
