@@ -1,0 +1,4 @@
+# pyannote.audio 4.x exposes DiarizeOutput for community-1.
+pyannote.audio>=4.0,<5
+torch
+torchaudio
