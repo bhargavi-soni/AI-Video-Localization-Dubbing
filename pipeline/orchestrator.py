@@ -33,22 +33,32 @@ def run_pipeline(
         duration_sec = ingest_result["duration_sec"]
         check_duration(duration_sec, ACTIVE_MAX_DURATION_SECONDS)
 
-        # Stage 1b: separate dialogue from music and sound effects.
+        # Stage 1b: optionally separate dialogue from music and sound effects.
+        # If the optional model/dependencies are unavailable (common on free
+        # cloud deployments), continue with the original extracted audio.
         _update(job_id, JobStatus.INGESTING, 12)
-        print(f"[{job_id}] Stage 1b: Source separation")
+        dialogue_path = audio_path
+        music_path = None
+        effects_path = None
 
-        from pipeline.separate import separate_audio
+        try:
+            from pipeline.separate import separate_audio
 
-        separation_dir = os.path.join(job_work_dir, "separated")
-        separated = separate_audio(audio_path, separation_dir)
+            separation_dir = os.path.join(job_work_dir, "separated")
+            separated = separate_audio(audio_path, separation_dir)
+            candidate_dialogue = separated.get("dialogue")
 
-        dialogue_path = separated["dialogue"]
-        music_path = separated.get("music")
-        effects_path = separated.get("effects")
-
-        if not os.path.isfile(dialogue_path):
-            raise FileNotFoundError(
-                f"Separated dialogue stem missing: {dialogue_path}"
+            if candidate_dialogue and os.path.isfile(candidate_dialogue):
+                dialogue_path = candidate_dialogue
+                music_path = separated.get("music")
+                effects_path = separated.get("effects")
+                print(f"[{job_id}] Source separation completed.")
+            else:
+                print(f"[{job_id}] Source separation returned no dialogue stem; using original audio.")
+        except Exception as separation_error:
+            print(
+                f"[{job_id}] Optional source separation unavailable; "
+                f"using original audio. Reason: {separation_error}"
             )
 
         # Stage 2: transcribe the separated dialogue.
