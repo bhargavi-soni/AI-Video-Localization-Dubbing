@@ -275,14 +275,14 @@ def assign_speaker_voices(segments, speaker_voice_map=None):
             used_voice_ids.add(candidate)
             continue
 
-        # Find the next unused voice in the catalog.
-        available_voice = next(
-            (
-                voice["id"]
-                for voice in VOICE_CATALOG.values()
-                if voice["id"] not in used_voice_ids
-            ),
-            None,
+        # Prefer a voice matching the diarization pitch estimate.
+        inferred_gender = first_segment.get("speaker_gender") or first_segment.get("gender")
+        matching = [voice for voice in VOICE_CATALOG.values()
+                    if voice["id"] not in used_voice_ids
+                    and (not inferred_gender or voice["gender"] == inferred_gender)]
+        available_voice = matching[0]["id"] if matching else next(
+            (voice["id"] for voice in VOICE_CATALOG.values()
+             if voice["id"] not in used_voice_ids), None
         )
 
         if available_voice is None:
