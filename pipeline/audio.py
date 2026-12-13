@@ -97,9 +97,19 @@ def process_audio(
             for index, turn in enumerate(diarized_turns)
             if str(turn.get("text", "")).strip()
         ]
-        if diarized_turns and scribe_segments and len(scribe_segments) == len(diarized_turns):
-            segments = scribe_segments
-            print(f"[Audio] Using {len(segments)} Scribe word-aligned speaker turns as transcript.")
+        if diarized_turns and scribe_segments:
+            # Scribe supplies fine-grained speaker turns, but can miss quiet
+            # or overlapping dialogue that Groq Whisper captured.
+            segments = _restore_uncovered_whisper_segments(
+                whisper_segments=segments,
+                scribe_segments=scribe_segments,
+                diarization=diarization,
+                coverage_threshold=0.10,
+            )
+            print(
+                f"[Audio] Using {len(scribe_segments)} Scribe turns "
+                f"plus Whisper recovery; total={len(segments)}."
+            )
         elif diarized_turns:
             segments = assign_speakers_to_segments(
                 segments,
@@ -139,6 +149,81 @@ def process_audio(
         "segments": segments,
         "warnings": warnings,
     }
+
+
+def _restore_uncovered_whisper_segments(
+    whisper_segments: list[dict[str, Any]],
+    scribe_segments: list[dict[str, Any]],
+    diarization: dict[str, Any],
+    coverage_threshold: float = 0.10,
+) -> list[dict[str, Any]]:
+    """Restore Whisper segments that Scribe barely covered.
+
+    Scribe provides word-aligned speaker turns; Whisper is the safety net for
+    quiet or overlapping dialogue that Scribe omitted. Restore a Whisper
+    segment only when Scribe timestamps cover less than the threshold.
+    """
+    if not 0 <= coverage_threshold < 1:
+        raise ValueError("coverage_threshold must be between 0 and 1")
+
+    restored = []
+    for index, whisper in enumerate(whisper_segments):
+        try:
+            start = float(whisper["start"])
+            end = float(whisper["end"])
+        except (KeyError, TypeError, ValueError):
+            continue
+
+        duration = end - start
+        if duration <= 0:
+            continue
+
+        overlaps = []
+        for turn in scribe_segments:
+            overlap_start = max(start, float(turn["start"]))
+            overlap_end = min(end, float(turn["end"]))
+            if overlap_end > overlap_start:
+                overlaps.append((overlap_start, overlap_end))
+
+        # Use union coverage so simultaneous speakers are not double-counted.
+        covered = 0.0
+        if overlaps:
+            overlaps.sort()
+            union_start, union_end = overlaps[0]
+            for next_start, next_end in overlaps[1:]:
+                if next_start <= union_end:
+                    union_end = max(union_end, next_end)
+                else:
+                    covered += union_end - union_start
+                    union_start, union_end = next_start, next_end
+            covered += union_end - union_start
+
+        coverage = min(1.0, covered / duration)
+        if coverage >= coverage_threshold:
+            continue
+
+        fallback = dict(whisper)
+        fallback["id"] = f"whisper_recovery_{whisper.get('id', index)}"
+        fallback["source"] = "groq_whisper_recovery"
+        assigned = assign_speakers_to_segments(
+            [fallback], diarization, min_overlap_ratio=0.05
+        )[0]
+        speaker_id = assigned.get("speaker_id")
+        if speaker_id:
+            profile = diarization.get("speaker_profiles", {}).get(speaker_id, {})
+            assigned["speaker_gender_estimate"] = profile.get(
+                "estimated_gender", "unknown"
+            )
+        restored.append(assigned)
+
+    combined = list(scribe_segments) + restored
+    combined.sort(key=lambda item: (float(item["start"]), float(item["end"])))
+    if restored:
+        print(
+            f"[Audio] Recovered {len(restored)} Whisper segment(s) "
+            "with little or no Scribe timestamp coverage."
+        )
+    return combined
 
 
 def _clear_speaker_assignments(
