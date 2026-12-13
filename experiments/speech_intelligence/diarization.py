@@ -1,4 +1,4 @@
-﻿
+
 """ElevenLabs Scribe adapter for speaker diarization and transcript alignment."""
 
 import os
@@ -142,9 +142,6 @@ def _extract_turns(words: list[dict]) -> tuple[list[dict], list[str]]:
 
         speaker = word.get("speaker_id")
 
-        if speaker is None:
-            continue
-
         try:
             start = float(word["start"])
             end = float(word["end"])
@@ -157,10 +154,15 @@ def _extract_turns(words: list[dict]) -> tuple[list[dict], list[str]]:
         if start < 0 or end <= start:
             continue
 
+        word_text = str(word.get("text") or word.get("word") or "").strip()
+        if not word_text:
+            continue
+
         valid_words.append({
             "start": start,
             "end": end,
-            "raw_speaker": str(speaker),
+            "raw_speaker": str(speaker) if speaker is not None else "UNKNOWN",
+            "text": word_text,
         })
 
     valid_words.sort(
@@ -193,17 +195,21 @@ def _extract_turns(words: list[dict]) -> tuple[list[dict], list[str]]:
                 turns[-1]["end"],
                 word["end"],
             )
+            turns[-1]["words"].append(word["text"])
         else:
             turns.append({
                 "start": word["start"],
                 "end": word["end"],
                 "speaker_id": speaker_id,
+                "words": [word["text"]],
             })
 
     for index, turn in enumerate(turns):
         turn["segment_id"] = f"turn_{index:05d}"
+        turn["id"] = turn["segment_id"]
         turn["start"] = round(turn["start"], 3)
         turn["end"] = round(turn["end"], 3)
+        turn["text"] = " ".join(turn.pop("words")).strip()
         turn["speaker"] = turn["speaker_id"]
         turn["speaker_confidence"] = None
         turn["speech_probability"] = None
@@ -216,6 +222,79 @@ def _extract_turns(words: list[dict]) -> tuple[list[dict], list[str]]:
     ))
 
     return turns, speakers
+
+
+def _estimate_speaker_gender(audio_path: str, turns: list[dict]) -> dict:
+    """Estimate only clearly low/high-pitched voices; leave ambiguous voices unknown.
+
+    This is a lightweight acoustic hint, not a claim about a person's gender.
+    """
+    try:
+        audio, sample_rate = sf.read(audio_path, dtype="float32")
+    except Exception:
+        return {}
+
+    if audio.ndim > 1:
+        audio = np.mean(audio, axis=1)
+
+    profiles = {}
+    for speaker in dict.fromkeys(t["speaker_id"] for t in turns):
+        samples = []
+        for turn in turns:
+            if turn["speaker_id"] != speaker:
+                continue
+            start = max(0, int(float(turn["start"]) * sample_rate))
+            end = min(len(audio), int(float(turn["end"]) * sample_rate))
+            if end > start:
+                samples.append(audio[start:end])
+
+        if not samples:
+            continue
+
+        signal = np.concatenate(samples)
+        stride = max(1, sample_rate // 8000)
+        signal = signal[::stride]
+        sr = sample_rate / stride
+        frame_size = max(240, int(sr * 0.032))
+        hop = max(120, int(sr * 0.016))
+        pitches = []
+
+        for offset in range(0, max(0, len(signal) - frame_size), hop):
+            frame = signal[offset:offset + frame_size]
+            frame = frame - np.mean(frame)
+            energy = float(np.dot(frame, frame))
+            if energy < 1e-5:
+                continue
+            corr = np.correlate(frame, frame, mode="full")[frame_size - 1:]
+            low_lag = max(1, int(sr / 300))
+            high_lag = min(len(corr) - 1, int(sr / 70))
+            if high_lag <= low_lag:
+                continue
+            lag = low_lag + int(np.argmax(corr[low_lag:high_lag + 1]))
+            periodicity = float(corr[lag] / corr[0]) if corr[0] else 0.0
+            pitch = sr / lag
+            if periodicity >= 0.35 and 70 <= pitch <= 300:
+                pitches.append(pitch)
+            if len(pitches) >= 80:
+                break
+
+        if len(pitches) < 5:
+            continue
+
+        median_pitch = float(np.median(pitches))
+        if median_pitch <= 145:
+            estimate = "male"
+        elif median_pitch >= 185:
+            estimate = "female"
+        else:
+            estimate = "unknown"
+
+        profiles[speaker] = {
+            "estimated_gender": estimate,
+            "median_pitch_hz": round(median_pitch, 1),
+        }
+
+    return profiles
 
 
 def _assign_overlap_groups(turns: list[dict]) -> None:
@@ -305,6 +384,10 @@ def diarize_audio(
         return empty
 
     _assign_overlap_groups(turns)
+    speaker_profiles = _estimate_speaker_gender(str(path), turns)
+    for turn in turns:
+        profile = speaker_profiles.get(turn["speaker_id"], {})
+        turn["speaker_gender_estimate"] = profile.get("estimated_gender", "unknown")
 
     warnings = []
 
@@ -322,6 +405,7 @@ def diarize_audio(
         "media_duration": float(duration),
         "segments": turns,
         "speakers": speakers,
+        "speaker_profiles": speaker_profiles,
         "warnings": warnings,
         "model": selected_model,
     }

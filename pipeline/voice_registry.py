@@ -179,14 +179,15 @@ def select_character_voice(segment, speaker_voice_map=None):
         if assigned:
             return assigned
 
+    estimated_gender = segment.get("speaker_gender_estimate")
     age_value = segment.get(
         "character_age",
-        segment.get("age")
+        segment.get("age", "young" if estimated_gender in {"male", "female"} else None)
     )
 
     gender_value = segment.get(
         "character_gender",
-        segment.get("gender")
+        segment.get("gender", estimated_gender)
     )
 
     age = (
@@ -275,15 +276,28 @@ def assign_speaker_voices(segments, speaker_voice_map=None):
             used_voice_ids.add(candidate)
             continue
 
-        # Find the next unused voice in the catalog.
+        # Prefer another unused voice matching the speaker's acoustic
+        # gender estimate; never let catalog insertion order decide gender.
+        estimated_gender = first_segment.get("speaker_gender_estimate")
         available_voice = next(
             (
                 voice["id"]
                 for voice in VOICE_CATALOG.values()
                 if voice["id"] not in used_voice_ids
+                and estimated_gender in {"male", "female"}
+                and voice["gender"] == estimated_gender
             ),
             None,
         )
+        if available_voice is None:
+            available_voice = next(
+                (
+                    voice["id"]
+                    for voice in VOICE_CATALOG.values()
+                    if voice["id"] not in used_voice_ids
+                ),
+                None,
+            )
 
         if available_voice is None:
             raise RuntimeError(

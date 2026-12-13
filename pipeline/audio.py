@@ -80,7 +80,27 @@ def process_audio(
             warnings.append(f"Diarization: {warning}")
             print(f"[Audio] DIARIZATION WARNING: {warning}")
 
-        if diarization.get("segments"):
+        diarized_turns = diarization.get("segments", [])
+        # Scribe provides word-level text and speaker timestamps. Use these
+        # turn-sized segments when the transcript is complete so one Whisper
+        # segment cannot contain dialogue from two different speakers.
+        scribe_segments = [
+            {
+                "id": turn.get("segment_id") or f"scribe_{index:05d}",
+                "start": float(turn["start"]),
+                "end": float(turn["end"]),
+                "text": str(turn.get("text", "")).strip(),
+                "speaker": turn.get("speaker_id"),
+                "speaker_id": turn.get("speaker_id"),
+                "speaker_gender_estimate": turn.get("speaker_gender_estimate", "unknown"),
+            }
+            for index, turn in enumerate(diarized_turns)
+            if str(turn.get("text", "")).strip()
+        ]
+        if diarized_turns and scribe_segments and len(scribe_segments) == len(diarized_turns):
+            segments = scribe_segments
+            print(f"[Audio] Using {len(segments)} Scribe word-aligned speaker turns as transcript.")
+        elif diarized_turns:
             segments = assign_speakers_to_segments(
                 segments,
                 diarization,
