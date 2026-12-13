@@ -132,11 +132,13 @@ def save_segments(job_id: str, segments: list[dict]):
     conn = get_connection()
     try:
         with conn.cursor() as cur:
-            for seg in segments:
+            for index, seg in enumerate(segments):
+                # idx is the database's integer ordering column. Transcript IDs
+                # such as "turn_00000" are application identifiers, not integers.
                 cur.execute("""
                     INSERT INTO segments (job_id, idx, start_sec, end_sec, speaker, source_text)
                     VALUES (%s, %s, %s, %s, %s, %s)
-                """, (job_id, seg["id"], seg["start"], seg["end"],
+                """, (job_id, index, seg["start"], seg["end"],
                       seg.get("speaker", "SPEAKER_1"), seg["text"]))
         conn.commit()
     finally:
