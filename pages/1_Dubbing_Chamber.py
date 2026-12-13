@@ -7,6 +7,8 @@ import os
 import streamlit as st
 from config import SUPPORTED_LANGUAGES
 from services.db import create_job, create_tables
+from services.auth import require_user
+from services.usage import check_daily_allowance
 from services.storage import upload_file
 from pipeline.orchestrator import run_pipeline
 
@@ -213,6 +215,13 @@ header, footer { visibility: hidden; }
 </div>
 """, unsafe_allow_html=True)
 
+user = require_user()
+allowed, used, limit = check_daily_allowance(user['id'], user['is_guest'])
+st.info('Daily allowance: ' + str(used) + '/' + str(limit) + ' jobs used.')
+if not allowed:
+    st.warning('You have used today’s dubbing allowance. Please try again tomorrow.')
+    st.stop()
+
 # ── Ensure DB tables exist ──────────────────────────────────
 try:
     create_tables()
@@ -246,7 +255,7 @@ if uploaded_file and target_languages:
         with open(local_path, "wb") as f:
             f.write(uploaded_file.read())
 
-        job_id = create_job("upload", uploaded_file.name, target_languages)
+        job_id = create_job("upload", uploaded_file.name, target_languages, user["id"])
         st.success(f"✦ Scroll received — Job ID: {job_id[:8]}...")
 
         progress_bar = st.progress(0, text="Preparing the pipeline...")
