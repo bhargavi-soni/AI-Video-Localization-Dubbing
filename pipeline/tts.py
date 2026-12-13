@@ -372,7 +372,7 @@ def synthesize_segment(
             and error_detail.get("code") == "quota_exceeded"
         ):
             allow_edge_fallback = (
-                os.getenv("ELEVENLABS_ALLOW_EDGE_FALLBACK", "true")
+                os.getenv("ELEVENLABS_ALLOW_EDGE_FALLBACK", "false")
                 .strip()
                 .lower()
                 in {"1", "true", "yes", "on"}
@@ -382,6 +382,8 @@ def synthesize_segment(
                     "ElevenLabs quota exhausted; using Edge TTS "
                     "because fallback is enabled."
                 )
+                # Do not leave an old ElevenLabs cache marker beside Edge audio.
+                metadata_path.unlink(missing_ok=True)
                 return _synthesize_with_edge_tts(
                     segment,
                     lang,
