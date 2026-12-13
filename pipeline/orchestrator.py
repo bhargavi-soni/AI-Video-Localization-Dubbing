@@ -71,39 +71,47 @@ def run_pipeline(
         print(f"  Whisper produced {len(segments)} segments")
 
         # Stage 2b: identify speakers from the original extracted audio.
+        # Scribe is an external API; if it is unavailable, continue with
+        # transcript-only dubbing rather than failing the entire job.
         print(f"[{job_id}] Stage 2b: Speaker diarization")
 
-        from experiments.speech_intelligence.diarization import (
-            diarize_audio,
-            assign_speakers_to_segments,
-        )
+        try:
+            from experiments.speech_intelligence.diarization import (
+                diarize_audio,
+                assign_speakers_to_segments,
+            )
 
-        diarization = diarize_audio(audio_path)
+            diarization = diarize_audio(audio_path)
 
-        print(f"  Diarization model: {diarization.get('model')}")
-        print(f"  Detected speakers: {diarization.get('speakers', [])}")
-        print(
-            f"  Detected turns: "
-            f"{len(diarization.get('segments', []))}"
-        )
+            print(f"  Diarization model: {diarization.get('model')}")
+            print(f"  Detected speakers: {diarization.get('speakers', [])}")
+            print(f"  Detected turns: {len(diarization.get('segments', []))}")
 
-        for warning in diarization.get("warnings", []):
-            print(f"  DIARIZATION WARNING: {warning}")
+            for warning in diarization.get("warnings", []):
+                print(f"  DIARIZATION WARNING: {warning}")
 
-        # Attach diarized speaker identities to Whisper transcript segments.
-        segments = assign_speakers_to_segments(
-            segments,
-            diarization,
-            min_overlap_ratio=0.2,
-        )
+            segments = assign_speakers_to_segments(
+                segments,
+                diarization,
+                min_overlap_ratio=0.2,
+            )
 
-        speaker_counts = {}
+            speaker_counts = {}
+            for segment in segments:
+                speaker = segment.get("speaker_id") or "UNKNOWN"
+                speaker_counts[speaker] = speaker_counts.get(speaker, 0) + 1
 
-        for segment in segments:
-            speaker = segment.get("speaker_id") or "UNKNOWN"
-            speaker_counts[speaker] = speaker_counts.get(speaker, 0) + 1
+            print(f"  Transcript speaker distribution: {speaker_counts}")
 
-        print(f"  Transcript speaker distribution: {speaker_counts}")
+        except Exception as diarization_error:
+            print(
+                f"[{job_id}] WARNING: speaker diarization unavailable; "
+                f"continuing with default voice selection. "
+                f"Reason: {diarization_error}"
+            )
+            for segment in segments:
+                segment["speaker"] = None
+                segment["speaker_id"] = None
 
         # Stage 2c: emotion analysis.
         from pipeline.emotion import analyze_emotions
