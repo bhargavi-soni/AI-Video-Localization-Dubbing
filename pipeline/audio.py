@@ -83,27 +83,40 @@ def process_audio(
             print(f"[Audio] DIARIZATION WARNING: {warning}")
 
         diarized_turns = diarization.get("segments", [])
-        if diarized_turns:
-            # Groq Whisper owns the dialogue text AND its original timestamps.
-            # Scribe is used only to label speakers; its independently
-            # generated turn boundaries must never replace the master timeline.
-            whisper_timed_segments = [dict(segment) for segment in segments]
-            segments = assign_speakers_to_segments(
-                whisper_timed_segments,
-                diarization,
-                min_overlap_ratio=0.05,
+        # Scribe provides word-level text and speaker timestamps. Use these
+        # turn-sized segments when the transcript is complete so one Whisper
+        # segment cannot contain dialogue from two different speakers.
+        scribe_segments = [
+            {
+                "id": turn.get("segment_id") or f"scribe_{index:05d}",
+                "start": float(turn["start"]),
+                "end": float(turn["end"]),
+                "text": str(turn.get("text", "")).strip(),
+                "speaker": turn.get("speaker_id"),
+                "speaker_id": turn.get("speaker_id"),
+                "speaker_gender_estimate": turn.get("speaker_gender_estimate", "unknown"),
+            }
+            for index, turn in enumerate(diarized_turns)
+            if str(turn.get("text", "")).strip()
+        ]
+        if diarized_turns and scribe_segments:
+            # Scribe supplies fine-grained speaker turns, but can miss quiet
+            # or overlapping dialogue that Groq Whisper captured.
+            segments = _restore_uncovered_whisper_segments(
+                whisper_segments=segments,
+                scribe_segments=scribe_segments,
+                diarization=diarization,
+                coverage_threshold=0.10,
             )
-            for segment in segments:
-                speaker_id = segment.get("speaker_id")
-                profile = diarization.get("speaker_profiles", {}).get(
-                    speaker_id, {}
-                )
-                segment["speaker_gender_estimate"] = profile.get(
-                    "estimated_gender", "unknown"
-                )
             print(
-                f"[Audio] Preserved {len(segments)} Whisper-timed segments; "
-                f"matched speakers using {len(diarized_turns)} Scribe turns."
+                f"[Audio] Using {len(scribe_segments)} Scribe turns "
+                f"plus Whisper recovery; total={len(segments)}."
+            )
+        elif diarized_turns:
+            segments = assign_speakers_to_segments(
+                segments,
+                diarization,
+                min_overlap_ratio=0.2,
             )
         else:
             warnings.append("No usable speaker turns detected; default voice selection will be used.")
