@@ -80,10 +80,8 @@ def test_restores_whisper_segment_when_scribe_covers_time_but_misses_words():
         whisper, scribe, diarization
     )
 
-    assert len(result) == 2
-    recovered = next(
-        item for item in result
-        if item.get("source") == "groq_whisper_recovery"
-    )
+    assert len(result) == 1
+    recovered = result[0]
+    assert recovered.get("source") == "groq_whisper_recovery"
     assert recovered["text"] == whisper[0]["text"]
     assert recovered["speaker_id"] == "SPEAKER_00"
