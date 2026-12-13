@@ -53,3 +53,35 @@ def test_does_not_duplicate_whisper_segment_covered_by_scribe():
 
     assert len(result) == 1
     assert result[0]["id"] == "turn_00000"
+
+
+def test_restores_whisper_segment_when_scribe_covers_time_but_misses_words():
+    whisper = [{
+        "id": 0,
+        "start": 0.0,
+        "end": 4.0,
+        "text": "I told you to wait outside the station",
+    }]
+    scribe = [{
+        "id": "turn_00000",
+        "start": 0.1,
+        "end": 3.8,
+        "text": "I told you",
+        "speaker_id": "SPEAKER_00",
+    }]
+    diarization = {
+        "segments": scribe,
+        "speaker_profiles": {
+            "SPEAKER_00": {"estimated_gender": "female"}
+        },
+    }
+
+    result = _restore_uncovered_whisper_segments(
+        whisper, scribe, diarization
+    )
+
+    assert len(result) == 1
+    recovered = result[0]
+    assert recovered.get("source") == "groq_whisper_recovery"
+    assert recovered["text"] == whisper[0]["text"]
+    assert recovered["speaker_id"] == "SPEAKER_00"

@@ -8,6 +8,8 @@ continuing with the original extracted audio and neutral/default metadata.
 from __future__ import annotations
 
 import os
+import re
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
@@ -157,11 +159,10 @@ def _restore_uncovered_whisper_segments(
     diarization: dict[str, Any],
     coverage_threshold: float = 0.10,
 ) -> list[dict[str, Any]]:
-    """Restore Whisper segments that Scribe barely covered.
+    """Restore Whisper dialogue omitted by Scribe in time or transcript.
 
-    Scribe provides word-aligned speaker turns; Whisper is the safety net for
-    quiet or overlapping dialogue that Scribe omitted. Restore a Whisper
-    segment only when Scribe timestamps cover less than the threshold.
+    Scribe turns retain speaker-level timing. Whisper is also restored when
+    Scribe overlaps the time range but captures substantially fewer words.
     """
     if not 0 <= coverage_threshold < 1:
         raise ValueError("coverage_threshold must be between 0 and 1")
@@ -171,6 +172,7 @@ def _restore_uncovered_whisper_segments(
     )
 
     restored = []
+    replaced_ranges = []
     for index, whisper in enumerate(whisper_segments):
         try:
             start = float(whisper["start"])
@@ -203,7 +205,21 @@ def _restore_uncovered_whisper_segments(
             covered += union_end - union_start
 
         coverage = min(1.0, covered / duration)
-        if coverage >= coverage_threshold:
+
+        # Timestamp coverage alone misses partial transcription failures.
+        whisper_words = re.findall(r"\w+", str(whisper.get("text", "")).casefold())
+        scribe_text = " ".join(
+            str(turn.get("text", ""))
+            for turn in scribe_segments
+            if min(end, float(turn["end"])) > max(start, float(turn["start"]))
+        )
+        scribe_words = re.findall(r"\w+", scribe_text.casefold())
+        text_coverage = (
+            SequenceMatcher(None, whisper_words, scribe_words).ratio()
+            if whisper_words else 1.0
+        )
+
+        if coverage >= coverage_threshold and text_coverage >= 0.65:
             continue
 
         fallback = dict(whisper)
@@ -219,13 +235,24 @@ def _restore_uncovered_whisper_segments(
                 "estimated_gender", "unknown"
             )
         restored.append(assigned)
+        replaced_ranges.append((start, end))
 
-    combined = list(scribe_segments) + restored
+    # A recovered Whisper segment replaces the Scribe turns in its interval;
+    # keeping both would dub the already-recognized words twice.
+    retained_scribe = [
+        turn for turn in scribe_segments
+        if not any(
+            min(float(turn["end"]), recovered_end)
+            > max(float(turn["start"]), recovered_start)
+            for recovered_start, recovered_end in replaced_ranges
+        )
+    ]
+    combined = retained_scribe + restored
     combined.sort(key=lambda item: (float(item["start"]), float(item["end"])))
     if restored:
         print(
             f"[Audio] Recovered {len(restored)} Whisper segment(s) "
-            "with little or no Scribe timestamp coverage."
+            "because Scribe missed dialogue by timestamp or transcript text."
         )
     return combined
 
