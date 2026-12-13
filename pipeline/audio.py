@@ -64,23 +64,6 @@ def process_audio(
         warnings.append(f"Source separation unavailable: {exc}")
         print(f"[Audio] WARNING: separation unavailable; retaining original audio. {exc}")
 
-    # Run an independent ASR pass on the isolated dialogue stem when source
-    # separation succeeded. This gives quiet speech a second chance without
-    # relying on clip-specific timestamps or changing background stems.
-    if dialogue_path != str(source):
-        try:
-            from pipeline.transcribe import transcribe_audio
-
-            dialogue_segments = transcribe_audio(dialogue_path)
-            segments = _merge_transcript_candidates(segments, dialogue_segments)
-            print(
-                f"[Audio] Dialogue-stem ASR second pass: "
-                f"{len(dialogue_segments)} segments; merged total={len(segments)}."
-            )
-        except Exception as exc:
-            warnings.append(f"Dialogue-stem transcription unavailable: {exc}")
-            print(f"[Audio] WARNING: second ASR pass unavailable; using original transcript. {exc}")
-
     # Speaker diarization is optional. Run it on the original source to avoid
     # losing speaker turns if separation suppresses quieter voices.
     try:
@@ -169,68 +152,6 @@ def process_audio(
         "warnings": warnings,
     }
 
-
-
-def _merge_transcript_candidates(
-    primary: list[dict[str, Any]],
-    secondary: list[dict[str, Any]],
-) -> list[dict[str, Any]]:
-    """Merge two ASR passes while suppressing near-identical overlapping text."""
-    combined = [dict(item) for item in primary]
-    for candidate in secondary:
-        try:
-            start = float(candidate["start"])
-            end = float(candidate["end"])
-        except (KeyError, TypeError, ValueError):
-            continue
-        if end <= start or not str(candidate.get("text", "")).strip():
-            continue
-
-        candidate_words = re.findall(r"\w+", str(candidate["text"]).casefold())
-        duplicate_index = None
-        for index, existing in enumerate(combined):
-            try:
-                overlap = min(end, float(existing["end"])) - max(
-                    start, float(existing["start"])
-                )
-            except (KeyError, TypeError, ValueError):
-                continue
-            if overlap <= 0:
-                continue
-            existing_words = re.findall(
-                r"\w+", str(existing.get("text", "")).casefold()
-            )
-            if not existing_words or not candidate_words:
-                continue
-            similarity = SequenceMatcher(
-                None, existing_words, candidate_words
-            ).ratio()
-            shorter_coverage = (
-                len(set(existing_words) & set(candidate_words))
-                / min(len(existing_words), len(candidate_words))
-            )
-            if similarity >= 0.80 or shorter_coverage >= 0.80:
-                duplicate_index = index
-                break
-
-        if duplicate_index is None:
-            item = dict(candidate)
-            item["source"] = "dialogue_stem_asr"
-            combined.append(item)
-        else:
-            existing = combined[duplicate_index]
-            existing_words = re.findall(
-                r"\w+", str(existing.get("text", "")).casefold()
-            )
-            if len(candidate_words) > len(existing_words):
-                item = dict(candidate)
-                item["source"] = "dialogue_stem_asr"
-                combined[duplicate_index] = item
-
-    combined.sort(key=lambda item: (float(item["start"]), float(item["end"])))
-    for index, item in enumerate(combined):
-        item["id"] = index
-    return combined
 
 def _restore_uncovered_whisper_segments(
     whisper_segments: list[dict[str, Any]],
