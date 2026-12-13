@@ -242,6 +242,23 @@ def assign_speaker_voices(segments, speaker_voice_map=None):
         if speaker is not None:
             speaker_segments.setdefault(speaker, segment)
 
+    # Diarization can leave some speakers' pitch estimate as "unknown".
+    # Do not assign those speakers by catalog insertion order (which can
+    # alternate male/female voices). Use the majority of confident estimates
+    # from this clip as the fallback voice category.
+    gender_counts = {"male": 0, "female": 0}
+    for first_segment in speaker_segments.values():
+        estimate = first_segment.get("speaker_gender_estimate")
+        if estimate in gender_counts:
+            gender_counts[estimate] += 1
+
+    dominant_gender = (
+        max(gender_counts, key=gender_counts.get)
+        if max(gender_counts.values()) > 0
+        and gender_counts["male"] != gender_counts["female"]
+        else None
+    )
+
     for speaker, first_segment in speaker_segments.items():
 
         if speaker in voice_map:
@@ -279,13 +296,18 @@ def assign_speaker_voices(segments, speaker_voice_map=None):
         # Prefer another unused voice matching the speaker's acoustic
         # gender estimate; never let catalog insertion order decide gender.
         estimated_gender = first_segment.get("speaker_gender_estimate")
+        preferred_gender = (
+            estimated_gender
+            if estimated_gender in {"male", "female"}
+            else dominant_gender
+        )
         available_voice = next(
             (
                 voice["id"]
                 for voice in VOICE_CATALOG.values()
                 if voice["id"] not in used_voice_ids
-                and estimated_gender in {"male", "female"}
-                and voice["gender"] == estimated_gender
+                and preferred_gender in {"male", "female"}
+                and voice["gender"] == preferred_gender
             ),
             None,
         )
