@@ -172,6 +172,7 @@ def _restore_uncovered_whisper_segments(
     )
 
     restored = []
+    replaced_ranges = []
     for index, whisper in enumerate(whisper_segments):
         try:
             start = float(whisper["start"])
@@ -234,8 +235,19 @@ def _restore_uncovered_whisper_segments(
                 "estimated_gender", "unknown"
             )
         restored.append(assigned)
+        replaced_ranges.append((start, end))
 
-    combined = list(scribe_segments) + restored
+    # A recovered Whisper segment replaces the Scribe turns in its interval;
+    # keeping both would dub the already-recognized words twice.
+    retained_scribe = [
+        turn for turn in scribe_segments
+        if not any(
+            min(float(turn["end"]), recovered_end)
+            > max(float(turn["start"]), recovered_start)
+            for recovered_start, recovered_end in replaced_ranges
+        )
+    ]
+    combined = retained_scribe + restored
     combined.sort(key=lambda item: (float(item["start"]), float(item["end"])))
     if restored:
         print(
