@@ -73,3 +73,4 @@ uvicorn==0.56.0
 watchdog==7.1.1
 websockets==15.0.1
 yarl==1.25.1
+soundfile
