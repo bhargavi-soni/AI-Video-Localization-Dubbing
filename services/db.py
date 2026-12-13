@@ -194,15 +194,16 @@ def get_outputs(job_id: str) -> list[dict]:
         conn.close()
 
 def count_user_jobs_today(user_id: str) -> int:
-    """Count jobs created by this identity since the current UTC day began."""
+    """Count successfully completed jobs by this identity since the current UTC day began."""
     conn = get_connection()
     try:
         with conn.cursor() as cur:
             cur.execute("""
                 SELECT COUNT(*) FROM jobs
                 WHERE user_id = %s
+                  AND status = %s
                   AND created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
-            """, (user_id,))
+            """, (user_id, JobStatus.DONE))
             return int(cur.fetchone()[0])
     finally:
         conn.close()
