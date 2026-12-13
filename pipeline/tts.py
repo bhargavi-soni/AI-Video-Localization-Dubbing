@@ -14,6 +14,7 @@ TTS prefers naturally localized dialogue over literal translations.
 Keeps the original synthesize_all_segments interface.
 """
 
+import asyncio
 import json
 import os
 import re
@@ -21,8 +22,11 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import edge_tts
 import requests
 from dotenv import load_dotenv
+
+from config import TTS_VOICES
 
 from pipeline.voice_registry import (
     select_character_voice,
@@ -162,6 +166,45 @@ def _delivery_prefix(segment):
     return f"{tag} " if tag else ""
 
 
+
+def _synthesize_with_edge_tts(segment, language, output_path):
+    """Use the configured free Edge neural voice when ElevenLabs quota is exhausted."""
+    lang = (
+        str(language)
+        .strip()
+        .lower()
+        .replace("_", "-")
+        .split("-")[0]
+    )
+    voice = TTS_VOICES.get(lang)
+
+    if not voice:
+        raise RuntimeError(
+            f"ElevenLabs quota is exhausted and no Edge TTS voice is configured for '{lang}'."
+        )
+
+    async def _save_audio():
+        communicate = edge_tts.Communicate(_text_for_segment(segment), voice)
+        await communicate.save(str(output_path))
+
+    try:
+        asyncio.run(_save_audio())
+    except Exception as exc:
+        raise RuntimeError(f"Free Edge TTS fallback failed: {exc}") from exc
+
+    duration = _get_duration(str(output_path))
+    if duration <= 0:
+        output_path.unlink(missing_ok=True)
+        raise RuntimeError("Edge TTS returned invalid audio.")
+
+    result = dict(segment)
+    result["audio_path"] = str(output_path)
+    result["tts_duration"] = duration
+    result["tts_provider"] = "edge-tts"
+    result["tts_model"] = "Neural"
+    result["tts_voice_id"] = voice
+    return result
+
 def synthesize_segment(
     segment,
     language,
@@ -271,6 +314,14 @@ def synthesize_segment(
             detail = response.json()
         except ValueError:
             detail = response.text[:1000]
+
+        error_detail = detail.get("detail", {}) if isinstance(detail, dict) else {}
+        if (
+            isinstance(error_detail, dict)
+            and error_detail.get("code") == "quota_exceeded"
+        ):
+            print("ElevenLabs quota exhausted; using Edge TTS for this segment.")
+            return _synthesize_with_edge_tts(segment, lang, output_path)
 
         raise RuntimeError(
             f"ElevenLabs returned HTTP {response.status_code}: {detail}"
