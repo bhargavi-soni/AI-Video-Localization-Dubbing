@@ -218,6 +218,38 @@ def _extract_turns(words: list[dict]) -> tuple[list[dict], list[str]]:
     return turns, speakers
 
 
+def _estimate_speaker_genders(audio_path, turns):
+    """Estimate perceived voice pitch class; ambiguous voices remain unknown."""
+    audio, sr = sf.read(audio_path, dtype="float32")
+    if audio.ndim > 1:
+        audio = np.mean(audio, axis=1)
+    spans = {}
+    for turn in turns:
+        spans.setdefault(turn["speaker_id"], []).append((turn["start"], turn["end"]))
+    profiles = {}
+    for speaker, ranges in spans.items():
+        pitches = []
+        for start, end in ranges[:12]:
+            x = audio[max(0, int(start * sr)):min(len(audio), int(end * sr))]
+            if len(x) < int(sr * 0.25):
+                continue
+            frame, hop = int(sr * 0.04), int(sr * 0.02)
+            for offset in range(0, len(x) - frame + 1, hop):
+                y = x[offset:offset + frame].astype(np.float64)
+                y -= np.mean(y)
+                y *= np.hanning(len(y))
+                ac = np.correlate(y, y, mode="full")[len(y) - 1:]
+                if ac[0] <= 1e-9:
+                    continue
+                lo, hi = max(1, int(sr / 300)), min(frame - 2, int(sr / 70))
+                lag = int(np.argmax(ac[lo:hi + 1])) + lo
+                if ac[lag] / ac[0] >= 0.35:
+                    pitches.append(sr / lag)
+        median = float(np.median(pitches)) if pitches else None
+        gender = "male" if median is not None and median < 155 else "female" if median is not None and median > 185 else None
+        profiles[speaker] = {"gender": gender, "pitch_hz": round(median, 1) if median is not None else None}
+    return profiles
+
 def _assign_overlap_groups(turns: list[dict]) -> None:
     """Mark groups of turns that overlap in time."""
 
@@ -305,8 +337,16 @@ def diarize_audio(
         return empty
 
     _assign_overlap_groups(turns)
-
-    warnings = []
+    try:
+        profiles = _estimate_speaker_genders(str(path), turns)
+        for turn in turns:
+            profile = profiles.get(turn["speaker_id"], {})
+            turn["speaker_gender"] = profile.get("gender")
+            turn["speaker_pitch_hz"] = profile.get("pitch_hz")
+        warnings = []
+    except Exception as exc:
+        profiles = {}
+        warnings = [f"Speaker pitch analysis unavailable: {exc}"]
 
     if any(
         word.get("speaker_id") is None
@@ -321,6 +361,7 @@ def diarize_audio(
     return {
         "media_duration": float(duration),
         "segments": turns,
+        "speaker_profiles": profiles,
         "speakers": speakers,
         "warnings": warnings,
         "model": selected_model,
