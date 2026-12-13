@@ -70,6 +70,7 @@ def create_tables():
         srt_path   TEXT
     );
     """
+    sql += "\n    ALTER TABLE jobs ADD COLUMN IF NOT EXISTS user_id TEXT;"
     conn = get_connection()
     try:
         with conn.cursor() as cur:
@@ -80,7 +81,7 @@ def create_tables():
         conn.close()
 
 
-def create_job(source_type: str, source_ref: str, target_languages: list[str]) -> str:
+def create_job(source_type: str, source_ref: str, target_languages: list[str], user_id: str) -> str:
     """
     Insert a new job row and return its UUID.
     source_type: 'upload' or 'youtube'
@@ -89,13 +90,13 @@ def create_job(source_type: str, source_ref: str, target_languages: list[str]) -
     """
     job_id = str(uuid.uuid4())
     sql = """
-        INSERT INTO jobs (id, source_type, source_ref, target_languages, status, progress)
-        VALUES (%s, %s, %s, %s, %s, 0)
+        INSERT INTO jobs (id, user_id, source_type, source_ref, target_languages, status, progress)
+        VALUES (%s, %s, %s, %s, %s, %s, 0)
     """
     conn = get_connection()
     try:
         with conn.cursor() as cur:
-            cur.execute(sql, (job_id, source_type, source_ref, target_languages, JobStatus.QUEUED))
+            cur.execute(sql, (job_id, user_id, source_type, source_ref, target_languages, JobStatus.QUEUED))
         conn.commit()
     finally:
         conn.close()
@@ -157,12 +158,12 @@ def get_job(job_id: str) -> dict | None:
         conn.close()
 
 
-def get_all_jobs() -> list[dict]:
-    """Fetch all jobs, newest first."""
+def get_all_jobs(user_id: str) -> list[dict]:
+    """Fetch only this authenticated user's jobs, newest first."""
     conn = get_connection()
     try:
         with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-            cur.execute("SELECT * FROM jobs ORDER BY created_at DESC")
+            cur.execute("SELECT * FROM jobs WHERE user_id = %s ORDER BY created_at DESC", (user_id,))
             return [dict(r) for r in cur.fetchall()]
     finally:
         conn.close()
@@ -189,5 +190,19 @@ def get_outputs(job_id: str) -> list[dict]:
         with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
             cur.execute("SELECT * FROM outputs WHERE job_id = %s", (job_id,))
             return [dict(r) for r in cur.fetchall()]
+    finally:
+        conn.close()
+
+def count_user_jobs_today(user_id: str) -> int:
+    """Count jobs created by this identity since the current UTC day began."""
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT COUNT(*) FROM jobs
+                WHERE user_id = %s
+                  AND created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
+            """, (user_id,))
+            return int(cur.fetchone()[0])
     finally:
         conn.close()

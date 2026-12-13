@@ -7,6 +7,7 @@ Same dark crimson + gold drama theme as the intro, app.py and the Dubbing Chambe
 import streamlit as st
 from config import JobStatus, SUPPORTED_LANGUAGES
 from services.db import get_all_jobs, get_outputs
+from services.auth import require_user
 from services.storage import get_public_url
 
 st.set_page_config(
@@ -127,6 +128,8 @@ header, footer { visibility: hidden; }
 </div>
 """, unsafe_allow_html=True)
 
+user = require_user()
+
 STATUS_ICON = {
     JobStatus.QUEUED: "⏳", JobStatus.INGESTING: "📥", JobStatus.TRANSCRIBING: "👂",
     JobStatus.TRANSLATING: "🗺️", JobStatus.DUBBING: "🔔", JobStatus.ASSEMBLING: "🎬",
@@ -139,7 +142,7 @@ with mid:
         st.rerun()
 
 try:
-    jobs = get_all_jobs()
+    jobs = get_all_jobs(user['id'])
 except Exception as e:
     st.error(f"The archive could not be opened: {e}")
     st.stop()

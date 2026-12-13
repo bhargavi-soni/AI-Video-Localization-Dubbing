@@ -8,6 +8,7 @@ import os
 import streamlit as st
 from config import JobStatus, SUPPORTED_LANGUAGES
 from services.db import get_all_jobs, get_outputs
+from services.auth import require_user
 from services.storage import get_public_url
 
 st.set_page_config(
@@ -96,6 +97,9 @@ label, [data-testid="stWidgetLabel"] * {
 """, unsafe_allow_html=True)
 
 
+user = require_user()
+
+
 def empty(msg: str) -> None:
     """Show a themed empty-state box and stop the page."""
     st.markdown(f'<div class="empty">✦ {msg} ✦</div>', unsafe_allow_html=True)
@@ -103,7 +107,7 @@ def empty(msg: str) -> None:
 
 
 try:
-    jobs = get_all_jobs()
+    jobs = get_all_jobs(user['id'])
 except Exception as e:
     st.error(f"The chamber could not be opened: {e}")
     st.stop()
