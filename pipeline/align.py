@@ -151,10 +151,6 @@ def align_and_mix(
         })
 
     fitted_files = []
-    # Keep the original order, but never start a new dubbed clip while the
-    # previous generated clip is still playing. Longer translations may
-    # move later dialogue forward rather than being allowed to overlap.
-    timeline_cursor = 0.0
 
     with tempfile.TemporaryDirectory(
         prefix="dubflow_align_"
@@ -162,21 +158,25 @@ def align_and_mix(
 
         for index, item in enumerate(validated):
 
-            start = max(item["start"], timeline_cursor)
-            original_duration = max(0.05, item["end"] - item["start"])
+            start = item["start"]
+            original_end = min(
+                item["end"],
+                video_duration
+            )
 
-            # Allocate the remaining gap before the next original segment.
+            # Give translated speech room until the next speech segment.
             if index + 1 < len(validated):
                 next_start = validated[index + 1]["start"]
-                slot_duration = next_start - start
+                slot_end = min(next_start, video_duration)
             else:
-                slot_duration = min(item["end"], video_duration) - start
+                slot_end = original_end
 
-            # If earlier speech pushed this turn past its original start,
-            # retain its natural source duration instead of creating a
-            # negative/zero slot.
+            slot_duration = slot_end - start
+
+            # Preserve the source segment's original slot when source
+            # timestamps overlap or leave no positive gap.
             if slot_duration <= 0:
-                slot_duration = original_duration
+                slot_duration = original_end - start
 
             segment = item["segment"]
 
@@ -199,14 +199,12 @@ def align_and_mix(
                 max_speedup=max_speedup,
             )
 
-            fitted_duration = _probe_duration(fitted_path)
             fitted_files.append({
                 "path": fitted_path,
                 "start": start,
                 "id": item["id"],
                 "slot_duration": slot_duration,
             })
-            timeline_cursor = start + fitted_duration
 
         # Report actual fitted clip overlaps before mixing.
         _report_overlaps(fitted_files)
