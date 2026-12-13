@@ -205,7 +205,11 @@ def _merge_transcript_candidates(
             similarity = SequenceMatcher(
                 None, existing_words, candidate_words
             ).ratio()
-            if similarity >= 0.80:
+            shorter_coverage = (
+                len(set(existing_words) & set(candidate_words))
+                / min(len(existing_words), len(candidate_words))
+            )
+            if similarity >= 0.80 or shorter_coverage >= 0.80:
                 duplicate_index = index
                 break
 
