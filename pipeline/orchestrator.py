@@ -22,101 +22,30 @@ def run_pipeline(
     outputs = []
 
     try:
-        # Stage 1: ingest and extract the source audio.
+        # Stages 1-2c: prepare and analyze source audio.
         _update(job_id, JobStatus.INGESTING, 5)
-        print(f"[{job_id}] Stage 1: Ingest")
+        print(f"[{job_id}] Stage 1: Audio preparation")
 
-        from pipeline.ingest import extract_audio
+        from pipeline.audio import prepare_audio, analyze_audio
 
-        audio_path = os.path.join(job_work_dir, "audio.wav")
-        ingest_result = extract_audio(video_path, audio_path)
-        duration_sec = ingest_result["duration_sec"]
+        audio_result = prepare_audio(video_path, job_work_dir)
+        audio_path = audio_result["audio_path"]
+        dialogue_path = audio_result["dialogue_path"]
+        music_path = audio_result["music_path"]
+        effects_path = audio_result["effects_path"]
+        duration_sec = audio_result["duration_sec"]
         check_duration(duration_sec, ACTIVE_MAX_DURATION_SECONDS)
 
-        # Stage 1b: optionally separate dialogue from music and sound effects.
-        # If the optional model/dependencies are unavailable (common on free
-        # cloud deployments), continue with the original extracted audio.
-        _update(job_id, JobStatus.INGESTING, 12)
-        dialogue_path = audio_path
-        music_path = None
-        effects_path = None
-
-        try:
-            from pipeline.separate import separate_audio
-
-            separation_dir = os.path.join(job_work_dir, "separated")
-            separated = separate_audio(audio_path, separation_dir)
-            candidate_dialogue = separated.get("dialogue")
-
-            if candidate_dialogue and os.path.isfile(candidate_dialogue):
-                dialogue_path = candidate_dialogue
-                music_path = separated.get("music")
-                effects_path = separated.get("effects")
-                print(f"[{job_id}] Source separation completed.")
-            else:
-                print(f"[{job_id}] Source separation returned no dialogue stem; using original audio.")
-        except Exception as separation_error:
-            print(
-                f"[{job_id}] Optional source separation unavailable; "
-                f"using original audio. Reason: {separation_error}"
-            )
-
-        # Stage 2: transcribe the separated dialogue.
         _update(job_id, JobStatus.TRANSCRIBING, 20)
-        print(f"[{job_id}] Stage 2: Transcribe original dialogue")
+        print(f"[{job_id}] Stage 2: Transcribe dialogue")
 
         from pipeline.transcribe import transcribe_audio
 
         segments = transcribe_audio(dialogue_path)
         print(f"  Whisper produced {len(segments)} segments")
 
-        # Stage 2b: identify speakers from the original extracted audio.
-        # Scribe is an external API; if it is unavailable, continue with
-        # transcript-only dubbing rather than failing the entire job.
-        print(f"[{job_id}] Stage 2b: Speaker diarization")
-
-        try:
-            from experiments.speech_intelligence.diarization import (
-                diarize_audio,
-                assign_speakers_to_segments,
-            )
-
-            diarization = diarize_audio(audio_path)
-
-            print(f"  Diarization model: {diarization.get('model')}")
-            print(f"  Detected speakers: {diarization.get('speakers', [])}")
-            print(f"  Detected turns: {len(diarization.get('segments', []))}")
-
-            for warning in diarization.get("warnings", []):
-                print(f"  DIARIZATION WARNING: {warning}")
-
-            segments = assign_speakers_to_segments(
-                segments,
-                diarization,
-                min_overlap_ratio=0.2,
-            )
-
-            speaker_counts = {}
-            for segment in segments:
-                speaker = segment.get("speaker_id") or "UNKNOWN"
-                speaker_counts[speaker] = speaker_counts.get(speaker, 0) + 1
-
-            print(f"  Transcript speaker distribution: {speaker_counts}")
-
-        except Exception as diarization_error:
-            print(
-                f"[{job_id}] WARNING: speaker diarization unavailable; "
-                f"continuing with default voice selection. "
-                f"Reason: {diarization_error}"
-            )
-            for segment in segments:
-                segment["speaker"] = None
-                segment["speaker_id"] = None
-
-        # Stage 2c: emotion analysis.
-        from pipeline.emotion import analyze_emotions
-
-        segments = analyze_emotions(dialogue_path, segments)
+        print(f"[{job_id}] Stage 2b/2c: Speaker and emotion analysis")
+        segments = analyze_audio(audio_path, dialogue_path, segments)
 
         save_segments(job_id, segments)
         print(f"  Got {len(segments)} original-dialogue segments")
