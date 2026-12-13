@@ -164,19 +164,10 @@ def align_and_mix(
                 video_duration
             )
 
-            # Give translated speech room until the next speech segment.
-            if index + 1 < len(validated):
-                next_start = validated[index + 1]["start"]
-                slot_end = min(next_start, video_duration)
-            else:
-                slot_end = original_end
-
-            slot_duration = slot_end - start
-
-            # Preserve the source segment's original slot when source
-            # timestamps overlap or leave no positive gap.
-            if slot_duration <= 0:
-                slot_duration = original_end - start
+            # Fit each translated line to its own original speech window.
+            # Do not borrow time from the next line: that causes dialogue
+            # pacing to drift away from the speaker's mouth movements.
+            slot_duration = original_end - start
 
             segment = item["segment"]
 
@@ -253,46 +244,41 @@ def _fit_to_slot(
 
     ratio = tts_duration / slot_duration
 
-    if ratio <= 1.0:
+    # Keep timing adjustments modest so the translated voice remains natural.
+    # atempo > 1 makes speech faster; atempo < 1 makes it slower.
+    min_tempo = 0.85
+    tempo = min(max(ratio, min_tempo), max_speedup)
+
+    if ratio > max_speedup:
         print(
-            f"  Segment {seg_id}: fits naturally "
-            f"({tts_duration:.2f}s / {slot_duration:.2f}s)"
+            f"  WARNING Segment {seg_id}: needs {ratio:.2f}x speed-up; "
+            f"capped at {max_speedup:.2f}x, so this line may run long."
+        )
+    elif ratio < min_tempo:
+        print(
+            f"  WARNING Segment {seg_id}: would need {ratio:.2f}x tempo "
+            f"to fill its window; using {min_tempo:.2f}x to avoid "
+            "unnaturally slow speech."
+        )
+    elif abs(tempo - 1.0) < 0.01:
+        print(
+            f"  Segment {seg_id}: natural pace "
+            f"({tts_duration:.2f}s / {slot_duration:.2f}s)."
+        )
+    else:
+        print(
+            f"  Segment {seg_id}: adjusting tempo to {tempo:.2f}x."
         )
 
-        cmd = [
-            "ffmpeg", "-y",
-            "-i", audio_path,
-            "-ar", "44100",
-            "-ac", "1",
-            "-c:a", "pcm_s16le",
-            output_path,
-        ]
-
-    else:
-        speedup = min(ratio, max_speedup)
-
-        if ratio > max_speedup:
-            print(
-                f"  WARNING Segment {seg_id}: speech needs "
-                f"{ratio:.2f}x speed-up but limit is "
-                f"{max_speedup:.2f}x. Preserving the full clip; "
-                "it may overlap the following segment."
-            )
-        else:
-            print(
-                f"  Segment {seg_id}: applying "
-                f"{speedup:.2f}x speed-up."
-            )
-
-        cmd = [
-            "ffmpeg", "-y",
-            "-i", audio_path,
-            "-filter:a", f"atempo={speedup:.4f}",
-            "-ar", "44100",
-            "-ac", "1",
-            "-c:a", "pcm_s16le",
-            output_path,
-        ]
+    cmd = [
+        "ffmpeg", "-y",
+        "-i", audio_path,
+        "-filter:a", f"atempo={tempo:.4f}",
+        "-ar", "44100",
+        "-ac", "1",
+        "-c:a", "pcm_s16le",
+        output_path,
+    ]
 
     _run_ffmpeg(
         cmd,
