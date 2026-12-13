@@ -282,9 +282,12 @@ def _estimate_speaker_gender(audio_path: str, turns: list[dict]) -> dict:
             continue
 
         median_pitch = float(np.median(pitches))
-        if median_pitch <= 145:
+        # Pitch is only a rough acoustic cue. Use conservative bands so
+        # higher-pitched male voices and lower-pitched female voices are not
+        # confidently misclassified. Ambiguous voices remain unknown.
+        if median_pitch <= 150:
             estimate = "male"
-        elif median_pitch >= 185:
+        elif median_pitch >= 200:
             estimate = "female"
         else:
             estimate = "unknown"
