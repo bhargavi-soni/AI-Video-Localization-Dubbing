@@ -166,6 +166,10 @@ def _restore_uncovered_whisper_segments(
     if not 0 <= coverage_threshold < 1:
         raise ValueError("coverage_threshold must be between 0 and 1")
 
+    from experiments.speech_intelligence.diarization import (
+        assign_speakers_to_segments,
+    )
+
     restored = []
     for index, whisper in enumerate(whisper_segments):
         try:
