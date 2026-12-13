@@ -42,9 +42,9 @@ load_dotenv(PROJECT_ROOT / ".env")
 API_URL = "https://api.elevenlabs.io/v1/text-to-speech/{voice_id}"
 
 DEFAULT_VOICE_ID = "hpp4J3VqNfWAUOO0d1Us"
-# v4 Turbo retains expressive v4 delivery/audio tags while costing less per
-# character than the full v4 model on API generations.
-DEFAULT_MODEL_ID = "eleven_v4_turbo"
+# Keep v4 as the safe default for this synchronous single-voice TTS endpoint.
+# v4 Turbo is intended for the Text-to-Dialogue WebSocket API.
+DEFAULT_MODEL_ID = "eleven_v4"
 
 
 LANGUAGE_CODES = {
