@@ -15,6 +15,7 @@ Keeps the original synthesize_all_segments interface.
 """
 
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -41,7 +42,9 @@ load_dotenv(PROJECT_ROOT / ".env")
 API_URL = "https://api.elevenlabs.io/v1/text-to-speech/{voice_id}"
 
 DEFAULT_VOICE_ID = "hpp4J3VqNfWAUOO0d1Us"
-DEFAULT_MODEL_ID = "eleven_v4"
+# v4 Turbo retains expressive v4 delivery/audio tags while costing less per
+# character than the full v4 model on API generations.
+DEFAULT_MODEL_ID = "eleven_v4_turbo"
 
 
 LANGUAGE_CODES = {
@@ -121,6 +124,22 @@ def _safe_segment_id(segment, index):
     raw = str(segment.get("id", index))
     safe = re.sub(r"[^A-Za-z0-9_.-]", "_", raw)
     return safe or str(index)
+
+
+def _tts_cache_fingerprint(payload, voice_id, output_format):
+    """Stable cache key so rerunning a job does not spend credits twice."""
+    cache_input = {
+        "payload": payload,
+        "voice_id": voice_id,
+        "output_format": output_format,
+    }
+    encoded = json.dumps(
+        cache_input,
+        sort_keys=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def _text_for_segment(segment):
@@ -289,6 +308,38 @@ def synthesize_segment(
         Path(output_dir)
         / f"seg_{_safe_segment_id(segment, index)}.mp3"
     )
+    metadata_path = output_path.with_suffix(".json")
+    cache_fingerprint = _tts_cache_fingerprint(
+        payload,
+        voice_id,
+        output_format,
+    )
+
+    # Reuse only audio whose sidecar proves it was generated from the exact
+    # same text, voice, model, settings, and surrounding context.
+    if output_path.exists() and metadata_path.exists():
+        try:
+            cached_metadata = json.loads(
+                metadata_path.read_text(encoding="utf-8")
+            )
+            if cached_metadata.get("fingerprint") == cache_fingerprint:
+                cached_duration = _get_duration(str(output_path))
+                if cached_duration > 0:
+                    cached_result = dict(segment)
+                    cached_result["audio_path"] = str(output_path)
+                    cached_result["tts_duration"] = cached_duration
+                    cached_result["tts_provider"] = "elevenlabs"
+                    cached_result["tts_model"] = model_id
+                    cached_result["tts_voice_id"] = voice_id
+                    cached_result["tts_cache_hit"] = True
+                    print(
+                        f"Reusing cached ElevenLabs audio for segment "
+                        f"{segment.get('id', index)}."
+                    )
+                    return cached_result
+        except (OSError, ValueError, RuntimeError):
+            # A missing, malformed, or unreadable cache is a cache miss.
+            pass
 
     try:
         response = requests.post(
@@ -320,8 +371,31 @@ def synthesize_segment(
             isinstance(error_detail, dict)
             and error_detail.get("code") == "quota_exceeded"
         ):
-            print("ElevenLabs quota exhausted; using Edge TTS for this segment.")
-            return _synthesize_with_edge_tts(segment, lang, output_path)
+            allow_edge_fallback = (
+                os.getenv("ELEVENLABS_ALLOW_EDGE_FALLBACK", "false")
+                .strip()
+                .lower()
+                in {"1", "true", "yes", "on"}
+            )
+            if allow_edge_fallback:
+                print(
+                    "ElevenLabs quota exhausted; using Edge TTS "
+                    "because fallback is enabled."
+                )
+                # Do not leave an old ElevenLabs cache marker beside Edge audio.
+                metadata_path.unlink(missing_ok=True)
+                return _synthesize_with_edge_tts(
+                    segment,
+                    lang,
+                    output_path,
+                )
+
+            raise RuntimeError(
+                "ElevenLabs quota is exhausted. Edge TTS fallback is disabled "
+                "so the demo cannot silently use a different provider. "
+                "Restore ElevenLabs credits or explicitly enable "
+                "ELEVENLABS_ALLOW_EDGE_FALLBACK=true."
+            )
 
         raise RuntimeError(
             f"ElevenLabs returned HTTP {response.status_code}: {detail}"
@@ -331,6 +405,18 @@ def synthesize_segment(
         raise RuntimeError("ElevenLabs returned empty audio.")
 
     output_path.write_bytes(response.content)
+
+    try:
+        metadata_path.write_text(
+            json.dumps(
+                {"fingerprint": cache_fingerprint},
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+    except OSError as exc:
+        # Audio generation succeeded; cache persistence is optional.
+        print(f"Warning: could not save TTS cache metadata: {exc}")
 
     duration = _get_duration(str(output_path))
 
@@ -345,6 +431,7 @@ def synthesize_segment(
     result["tts_provider"] = "elevenlabs"
     result["tts_model"] = model_id
     result["tts_voice_id"] = voice_id
+    result["tts_cache_hit"] = False
 
     return result
 
