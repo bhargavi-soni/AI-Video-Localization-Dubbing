@@ -83,9 +83,8 @@ def process_audio(
             print(f"[Audio] DIARIZATION WARNING: {warning}")
 
         diarized_turns = diarization.get("segments", [])
-        # Scribe provides word-level text and speaker timestamps. Use these
-        # turn-sized segments when the transcript is complete so one Whisper
-        # segment cannot contain dialogue from two different speakers.
+        # Restore the original Scribe-first timing behaviour. Each Scribe
+        # turn carries its own word-aligned start/end and speaker identity.
         scribe_segments = [
             {
                 "id": turn.get("segment_id") or f"scribe_{index:05d}",
@@ -99,19 +98,9 @@ def process_audio(
             for index, turn in enumerate(diarized_turns)
             if str(turn.get("text", "")).strip()
         ]
-        if diarized_turns and scribe_segments:
-            # Scribe supplies fine-grained speaker turns, but can miss quiet
-            # or overlapping dialogue that Groq Whisper captured.
-            segments = _restore_uncovered_whisper_segments(
-                whisper_segments=segments,
-                scribe_segments=scribe_segments,
-                diarization=diarization,
-                coverage_threshold=0.10,
-            )
-            print(
-                f"[Audio] Using {len(scribe_segments)} Scribe turns "
-                f"plus Whisper recovery; total={len(segments)}."
-            )
+        if diarized_turns and scribe_segments and len(scribe_segments) == len(diarized_turns):
+            segments = scribe_segments
+            print(f"[Audio] Using {len(segments)} Scribe word-aligned speaker turns as transcript.")
         elif diarized_turns:
             segments = assign_speakers_to_segments(
                 segments,
