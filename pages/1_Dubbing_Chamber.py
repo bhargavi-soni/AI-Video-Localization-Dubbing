@@ -339,7 +339,7 @@ if uploaded_file and target_languages:
             st.markdown("""
             <section class="royal-result">
                 <div class="royal-cat-wrap">
-                    <img class="royal-cat" src="assets/dubflow_royal_cat.webp" alt="A crowned royal cat celebrating your completed dub">
+                    <img class="royal-cat" src="assets/dubflow_royal_cat.svg" alt="A crowned royal cat celebrating your completed dub">
                 </div>
                 <div class="royal-message">
                     <div class="royal-kicker">✦ A Royal Announcement ✦</div>
