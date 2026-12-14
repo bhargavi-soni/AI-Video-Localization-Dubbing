@@ -4,6 +4,7 @@ Same dark crimson + gold drama theme as app.py and the cinematic intro.
 """
 
 import os
+import base64
 import streamlit as st
 from config import SUPPORTED_LANGUAGES
 from services.db import create_job, create_tables
@@ -336,10 +337,12 @@ if uploaded_file and target_languages:
         if result["success"]:
             st.balloons()
             st.success("✦ Dubbing complete! Your scroll is waiting in the Scroll Archive.")
-            st.markdown("""
+            with open("assets/dubflow_royal_cat.svg", "rb") as mascot_file:
+                mascot_data = base64.b64encode(mascot_file.read()).decode("ascii")
+            st.markdown(f"""
             <section class="royal-result">
                 <div class="royal-cat-wrap">
-                    <img class="royal-cat" src="assets/dubflow_royal_cat.svg" alt="A crowned royal cat celebrating your completed dub">
+                    <img class="royal-cat" src="data:image/svg+xml;base64,{mascot_data}" alt="A crowned royal cat celebrating your completed dub">
                 </div>
                 <div class="royal-message">
                     <div class="royal-kicker">✦ A Royal Announcement ✦</div>
