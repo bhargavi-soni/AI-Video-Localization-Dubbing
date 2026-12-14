@@ -198,6 +198,71 @@ header, footer { visibility: hidden; }
     text-transform: uppercase;
     margin-top: 0.3rem;
 }
+
+/* Imperial result companion */
+.royal-result {
+    max-width: 920px;
+    margin: 1.5rem auto 2rem;
+    padding: 1.4rem;
+    display: flex;
+    align-items: center;
+    gap: 1.5rem;
+    background: radial-gradient(circle at 18% 35%, #321326 0%, #160811 48%, #0d0308 100%);
+    border: 1px solid #9a7135;
+    border-top: 2px solid #f0c66b;
+    border-radius: 12px;
+    box-shadow: 0 0 28px rgba(212,168,83,0.16), inset 0 0 24px rgba(212,168,83,0.05);
+    overflow: hidden;
+}
+.royal-cat-wrap {
+    flex: 0 0 34%;
+    max-width: 260px;
+    animation: royalFloat 3.4s ease-in-out infinite;
+}
+.royal-cat {
+    display: block;
+    width: 100%;
+    height: auto;
+    border-radius: 10px;
+    filter: drop-shadow(0 8px 18px rgba(212,168,83,0.22));
+}
+.royal-message { flex: 1; min-width: 0; text-align: left; }
+.royal-kicker {
+    color: #d4a853;
+    font: 700 0.72rem 'Cinzel', serif;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+}
+.royal-title {
+    color: #f5dca5;
+    font: 900 clamp(1.35rem, 3vw, 2rem) 'Cinzel', serif;
+    margin: 0.45rem 0;
+}
+.royal-bubble {
+    display: inline-block;
+    margin-top: 0.4rem;
+    padding: 0.8rem 1.1rem;
+    color: #f8e9cb;
+    background: rgba(212,168,83,0.10);
+    border: 1px solid rgba(212,168,83,0.55);
+    border-radius: 16px 16px 16px 4px;
+    font: 700 1rem 'Nunito', sans-serif;
+}
+.royal-note {
+    color: #b99b76;
+    margin-top: 0.8rem;
+    font: 0.9rem 'Nunito', sans-serif;
+}
+@keyframes royalFloat {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(-9px); }
+}
+@media (max-width: 640px) {
+    .royal-result { flex-direction: column; text-align: center; gap: 0.6rem; }
+    .royal-cat-wrap { flex-basis: auto; width: 58%; }
+    .royal-message { text-align: center; }
+}
+
 </style>
 
 <div class="page-header">
@@ -271,6 +336,19 @@ if uploaded_file and target_languages:
         if result["success"]:
             st.balloons()
             st.success("✦ Dubbing complete! Your scroll is waiting in the Scroll Archive.")
+            st.markdown("""
+            <section class="royal-result">
+                <div class="royal-cat-wrap">
+                    <img class="royal-cat" src="assets/dubflow_royal_cat.webp" alt="A crowned royal cat celebrating your completed dub">
+                </div>
+                <div class="royal-message">
+                    <div class="royal-kicker">✦ A Royal Announcement ✦</div>
+                    <div class="royal-title">Your Dubbed Audio Is Ready!</div>
+                    <div class="royal-bubble">Meow! Your new voice scroll is ready. 🐾</div>
+                    <div class="royal-note">The royal court approves. Enjoy your dubbed creation!</div>
+                </div>
+            </section>
+            """, unsafe_allow_html=True)
             link_a, link_b = st.columns(2)
             with link_a:
                 st.page_link("pages/2_Scroll_Archive.py", label="✦ Open the Scroll Archive ✦", use_container_width=True)
