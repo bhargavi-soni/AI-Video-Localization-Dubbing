@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 560" role="img" aria-labelledby="title desc">
+<title id="title">DubFlow royal cat mascot</title><desc id="desc">A cheerful cream-colored cat wearing a purple royal cape and a gold crown.</desc>
+<defs>
+ <linearGradient id="bg" x2="0" y2="1"><stop stop-color="#32152d"/><stop offset="1" stop-color="#100711"/></linearGradient>
+ <linearGradient id="fur" x2="0" y2="1"><stop stop-color="#fff8e9"/><stop offset="1" stop-color="#d9c7bd"/></linearGradient>
+ <linearGradient id="gold" x2="0" y2="1"><stop stop-color="#fff0a7"/><stop offset=".5" stop-color="#e6b64d"/><stop offset="1" stop-color="#9a6422"/></linearGradient>
+ <linearGradient id="cape" x2="1" y2="1"><stop stop-color="#61317e"/><stop offset="1" stop-color="#21102f"/></linearGradient>
+ <filter id="glow"><feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+</defs>
+<rect width="520" height="560" rx="28" fill="url(#bg)"/>
+<g fill="#f5d47e" opacity=".9" filter="url(#glow)"><path d="M62 92l7 18 18 7-18 7-7 18-7-18-18-7 18-7z"/><path d="M438 72l6 15 15 6-15 6-6 15-6-15-15-6 15-6z"/><circle cx="420" cy="210" r="4"/><circle cx="92" cy="270" r="4"/><circle cx="375" cy="350" r="3"/></g>
+<ellipse cx="260" cy="493" rx="170" ry="23" fill="#d4a853" opacity=".24"/>
+<path d="M117 438Q68 490 118 505Q160 517 190 466L325 466Q370 525 425 496Q452 475 398 426Z" fill="url(#cape)" stroke="#d9ad58" stroke-width="7"/>
+<path d="M146 440Q93 492 142 492Q171 493 196 455M365 445Q405 490 430 482" fill="none" stroke="#f1d28b" stroke-width="12" stroke-linecap="round"/>
+<path d="M155 177Q110 90 112 54Q180 69 212 145M365 177Q408 91 406 54Q337 68 306 145" fill="url(#fur)" stroke="#9e8580" stroke-width="7"/>
+<path d="M143 133Q131 94 130 81Q165 97 185 145M377 133Q390 94 390 81Q355 97 335 145" fill="#e99eaa"/>
+<path d="M125 236Q121 145 202 125Q260 99 318 125Q399 146 395 237L387 351Q376 431 260 444Q144 431 133 351Z" fill="url(#fur)" stroke="#a9948e" stroke-width="7"/>
+<path d="M162 240Q191 211 220 238" fill="none" stroke="#4b3440" stroke-width="13" stroke-linecap="round"/><path d="M300 238Q329 211 358 240" fill="none" stroke="#4b3440" stroke-width="13" stroke-linecap="round"/>
+<ellipse cx="260" cy="280" rx="14" ry="10" fill="#dc8792"/><path d="M260 290Q247 318 226 306M260 290Q273 318 294 306" fill="none" stroke="#80535a" stroke-width="6" stroke-linecap="round"/>
+<ellipse cx="212" cy="301" rx="24" ry="13" fill="#f2a7ae" opacity=".55"/><ellipse cx="308" cy="301" rx="24" ry="13" fill="#f2a7ae" opacity=".55"/>
+<path d="M165 330l-45 -8m47 25l-48 9m236 -26l45 -8m-47 25l48 9" stroke="#a9948e" stroke-width="4" stroke-linecap="round"/>
+<path d="M174 417Q155 456 189 466Q222 474 237 443L283 443Q298 474 331 466Q365 456 346 417" fill="url(#fur)" stroke="#a9948e" stroke-width="6"/>
+<path d="M155 401Q259 467 365 401L391 476Q260 530 129 476Z" fill="url(#cape)" stroke="#d8ad61" stroke-width="7"/>
+<path d="M210 415l50 24 50-24" fill="none" stroke="#f3d18a" stroke-width="8"/>
+<circle cx="260" cy="436" r="22" fill="url(#gold)" stroke="#6e471d" stroke-width="4"/><path d="M248 441l2-18 10 9 10-9 2 18z" fill="#fff0b2"/>
+<path d="M180 131L166 66 215 93 260 28 305 93 354 66 340 131Z" fill="url(#gold)" stroke="#74491e" stroke-width="7" stroke-linejoin="round"/>
+<path d="M183 119H337" stroke="#fff1b4" stroke-width="7"/><circle cx="260" cy="75" r="12" fill="#6c3b92" stroke="#f9df91" stroke-width="4"/><circle cx="205" cy="103" r="7" fill="#7b4c9c"/><circle cx="315" cy="103" r="7" fill="#7b4c9c"/>
+<path d="M377 263Q430 216 446 167Q465 126 481 149Q499 174 468 220Q442 263 405 287" fill="none" stroke="#e8d8ca" stroke-width="26" stroke-linecap="round"/>
+<path d="M399 285Q441 254 468 212" fill="none" stroke="#bca8a0" stroke-width="5" stroke-linecap="round"/>
+<g transform="translate(397 284) rotate(-18)"><path d="M0 40Q-20 13 -8 -2Q4 -13 14 5Q25 -15 39 -2Q51 15 26 40L13 55Z" fill="url(#fur)" stroke="#a9948e" stroke-width="5"/><ellipse cx="14" cy="17" rx="7" ry="10" fill="#e99eaa"/><circle cx="0" cy="4" r="5" fill="#e99eaa"/><circle cx="27" cy="4" r="5" fill="#e99eaa"/></g>
+<path d="M230 355Q260 380 290 355" fill="none" stroke="#a9948e" stroke-width="5" stroke-linecap="round"/>
+<text x="260" y="540" text-anchor="middle" fill="#e8c77c" font-family="Georgia,serif" font-size="16" letter-spacing="4">DUBFLOW ROYAL COMPANION</text>
+</svg>
